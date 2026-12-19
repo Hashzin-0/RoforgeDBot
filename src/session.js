@@ -8,6 +8,10 @@ import {
 import { monoToDiscord, parseAudioRate } from './audio.js';
 import { declarations, runTool } from './tools.js';
 
+export class VoiceJoinError extends Error {
+  constructor(cause) { super('Falha na conexão de voz Discord.', { cause }); }
+}
+
 // Each bot identity can hold one voice connection per guild.
 export class VoiceSession {
   constructor(config, channel, ownerId, onClose, group = 'default') {
@@ -24,16 +28,20 @@ export class VoiceSession {
 
   async start() {
     if (this.closed) throw new Error('Sessão encerrada.');
-    this.connection = joinVoiceChannel({
-      group: this.group,
-      channelId: this.channel.id,
-      guildId: this.channel.guild.id,
-      adapterCreator: this.channel.guild.voiceAdapterCreator,
-      selfDeaf: false,
-      selfMute: false,
-    });
-    this.connection.on('error', () => this.close());
-    await entersState(this.connection, VoiceConnectionStatus.Ready, 20000);
+    try {
+      this.connection = joinVoiceChannel({
+        group: this.group,
+        channelId: this.channel.id,
+        guildId: this.channel.guild.id,
+        adapterCreator: this.channel.guild.voiceAdapterCreator,
+        selfDeaf: false,
+        selfMute: false,
+      });
+      this.connection.on('error', () => this.close());
+      await entersState(this.connection, VoiceConnectionStatus.Ready, 20000);
+    } catch (error) {
+      throw new VoiceJoinError(error);
+    }
     if (this.closed) throw new Error('Sessão encerrada.');
     this.connection.subscribe(this.player);
     const ai = new GoogleGenAI({ apiKey: this.config.apiKey, httpOptions: { apiVersion: 'v1beta' } });
@@ -41,6 +49,7 @@ export class VoiceSession {
       model: this.config.model,
       config: {
         responseModalities: [Modality.AUDIO],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.config.voice } } },
         systemInstruction: 'Você é Gui, assistente de voz do Roforge. Fale em português brasileiro, de forma breve. Use get_call_context quando perguntarem sobre a chamada. Use draft_panel para demonstrar rascunhos quando solicitado. Explique que rascunhos são temporários e que nenhum projeto real é alterado neste piloto.',
         tools: [{ functionDeclarations: declarations }],
       },

@@ -25,3 +25,21 @@ test('rejeita tokens iguais e modelos diferentes', () => {
   assert.throws(() => readConfig({ DISCORD_TOKEN: 'a', DISCORD_TOKEN_2: 'a', GEMINI_API_KEY: 'k' }), /outra aplicação/);
   assert.throws(() => readConfig({ DISCORD_TOKEN: 'a', GEMINI_API_KEY: 'k', GEMINI_MODEL: 'gemini-live-1' }), /gemini-4-live/);
 });
+
+test('ignora IDs manuais antigos e usa Charon por padrão', () => {
+  const config = readConfig({
+    DISCORD_TOKEN: 'principal', DISCORD_TOKEN_2: ' secundario ',
+    DISCORD_CLIENT_ID: 'ID_DO_BOT', DISCORD_CLIENT_ID_2: 'ID_DO_BOT_2',
+    GEMINI_API_KEY: 'chave',
+  });
+  assert.equal(config.token2, 'secundario');
+  assert.equal(config.voice, 'Charon');
+  assert.equal(config.clientId, undefined);
+  assert.equal(readConfig({ DISCORD_TOKEN: 'a', GEMINI_API_KEY: 'k', GEMINI_VOICE: 'Orus' }).voice, 'Orus');
+});
+
+test('registro exige servidor e token, sem Application ID manual', () => {
+  const config = readConfig({ DISCORD_TOKEN: 'a', DISCORD_GUILD_ID: '123456789012345678', DISCORD_CLIENT_ID: 'antigo' }, 'register');
+  assert.equal(config.guildId, '123456789012345678');
+  assert.throws(() => readConfig({ DISCORD_TOKEN: 'a', DISCORD_GUILD_ID: 'invalido' }, 'register'), /DISCORD_GUILD_ID/);
+});
