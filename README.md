@@ -20,7 +20,7 @@ Somente a voz do solicitante é enviada ao Gemini. A resposta é audível no can
 Requisitos Node.js 24.17 ou superior, npm, conexão persistente e acesso de saída UDP para voz.
 
 1. Crie duas aplicações de bot no [Discord Developer Portal](https://discord.com/developers/applications). Convide o principal ao servidor com permissões View Channel, Connect e Speak. O segundo pode ser instalado pelo painel quando necessário. Registre os comandos apenas na aplicação principal, usando `applications.commands` e `bot`.
-2. Copie `.env.example` para `.env`. Preencha o token principal, o segundo token, o Application ID principal, o ID do servidor de teste e a chave Gemini. Mantenha os tokens privados.
+2. Copie `.env.example` para `.env`. Preencha o token principal, o segundo token, o ID do servidor de teste e a chave Gemini. Mantenha os tokens privados.
 3. Execute no diretório do projeto.
 
 ```bash
@@ -31,6 +31,8 @@ npm start
 ```
 
 O bot principal recebe comandos e menções e pode responder no chat. O segundo bot atua exclusivamente em voz. Ele não recebe eventos de mensagens, não registra comandos e não envia mensagens de texto. O principal só o seleciona quando não está disponível para a chamada e o segundo possui permissão no canal. Convide o segundo apenas com o escopo `bot`, com View Channel, Connect e Speak, sem Send Messages. O principal precisa de Send Messages para responder a menções.
+
+A voz padrão é Charon. Para alterar, defina `GEMINI_VOICE` com uma voz predefinida compatível com o Gemini Live.
 
 O segundo token é opcional para testar um único bot. Com ambos conectados, duas pessoas em canais diferentes podem executar `/gui entrar`. A distribuição usa identidades Discord distintas e uma sessão Gemini por chamada. O bot encerra quando o solicitante sai do canal ou ao atingir `SESSION_SECONDS`.
 
@@ -50,14 +52,14 @@ O plano Free pode suspender serviços após 15 minutos sem tráfego recebido. Pi
 | --- | --- |
 | `DISCORD_TOKEN` | Token do bot principal |
 | `DISCORD_TOKEN_2` | Token do segundo bot, opcional |
-| `DISCORD_CLIENT_ID` | Application ID do principal |
 | `DISCORD_GUILD_ID` | ID do servidor de teste |
 | `GEMINI_API_KEY` | Chave do projeto Google AI Studio |
 | `GEMINI_MODEL` | `gemini-4-live` |
+| `GEMINI_VOICE` | Voz predefinida, padrão `Charon` |
 | `REGISTER_COMMANDS` | `true` para registrar `/gui` ao iniciar; depois pode voltar a `false` |
 | `SESSION_SECONDS` | Duração máxima de cada sessão, padrão 600 |
 
-O segundo bot precisa estar instalado no servidor com permissão de voz para receber uma chamada. Guarde tokens e chave nas variáveis secretas do Render. Não publique `.env`. O Client Secret do Discord não é necessário para este piloto.
+Os Application IDs dos dois bots são obtidos automaticamente do Discord após login com os respectivos tokens. Remova `DISCORD_CLIENT_ID` e `DISCORD_CLIENT_ID_2` do Render se estiverem configurados. Valores antigos dessas variáveis são ignorados. O segundo bot precisa estar instalado no servidor com permissão de voz para receber uma chamada. Use `/gui status` para verificar o estado de cada bot. Os logs mostram por que um bot não está elegível para o canal, sem expor tokens. Guarde tokens e chave nas variáveis secretas do Render. Não publique `.env`. O Client Secret do Discord não é necessário para este piloto.
 
 ## Teste de cota Gemini
 
