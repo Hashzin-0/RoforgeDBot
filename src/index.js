@@ -3,6 +3,8 @@ import { readConfig } from './config.js';
 import { voiceNotice } from './commands.js';
 import { VoiceSession } from './session.js';
 import { availableBot, sessionKey } from './pool.js';
+import { createHealthServer, listenHealth, readPort } from './health.js';
+import { registerGuildCommands } from './registration.js';
 
 const config = readConfig();
 const tokens = [config.token, config.token2].filter(Boolean);
@@ -14,6 +16,9 @@ const bots = tokens.map((_, index) => new Client({
 }));
 const primary = bots[0];
 const sessions = new Map();
+const health = createHealthServer(() => bots.every((bot) => bot.isReady()));
+await listenHealth(health, readPort());
+console.log('Servidor HTTP de saúde iniciado.');
 
 for (const bot of bots) {
   bot.once('ready', () => console.log('Gui conectado como ' + bot.user.tag));
@@ -96,6 +101,7 @@ primary.on('interactionCreate', async (interaction) => {
 });
 
 function shutdown() {
+  health.close();
   for (const session of [...sessions.values()]) session.close();
   for (const bot of bots) bot.destroy();
 }
@@ -106,8 +112,12 @@ try {
   if (bots.length === 2 && bots[0].user.id === bots[1].user.id) {
     throw new Error('As duas identidades Discord devem ser diferentes.');
   }
+  if (process.env.REGISTER_COMMANDS === 'true') {
+    await registerGuildCommands(readConfig(process.env, 'register'));
+    console.log('Comando /gui registrado no servidor de teste.');
+  }
 } catch {
-  console.error('Falha no login do Discord. Confira os tokens dos bots.');
+  console.error('Falha ao iniciar o Discord ou registrar comandos. Confira as credenciais e IDs.');
   shutdown();
   process.exitCode = 1;
 }

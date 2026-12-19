@@ -29,6 +29,31 @@ O bot principal recebe comandos e menções e pode responder no chat. O segundo 
 
 O segundo token é opcional para testar um único bot. Com ambos conectados, duas pessoas em canais diferentes podem executar `/gui entrar`. A distribuição usa identidades Discord distintas e uma sessão Gemini por chamada. O bot encerra quando o solicitante sai do canal ou ao atingir `SESSION_SECONDS`.
 
+## Render Web Service
+
+Crie um **Web Service** Node no Render apontando para a branch desejada. Configure o build como `npm ci`, o start como `npm start` e o Health Check Path como `/health`. Use Node.js 24.17 ou superior. O Render define `PORT` e termina TLS na borda, oferecendo HTTPS no endereço `onrender.com`. O processo escuta HTTP em `0.0.0.0:$PORT`.
+
+- `GET /ping` e `GET /` retornam `200 ok` enquanto o processo responde.
+- `GET /health` retorna `200 ok` quando os bots configurados estão conectados ao Discord e `503` enquanto não estão.
+- Um monitor externo pode consultar `https://SEU-SERVICO.onrender.com/ping` a cada 5–10 minutos. O bot não agenda pings a si mesmo.
+
+O plano Free pode suspender serviços após 15 minutos sem tráfego recebido. Pings externos podem reduzir a ociosidade, mas a disponibilidade contínua depende dos limites e da operação do Render. As 750 horas gratuitas mensais são compartilhadas pelo workspace. Ao esgotá-las, os serviços Free são suspensos até o mês seguinte. Um ping não garante que a conexão de voz esteja funcional. Verifique UDP e a chamada real no ambiente hospedado.
+
+### Variáveis no painel do Render
+
+| Variável | Valor |
+| --- | --- |
+| `DISCORD_TOKEN` | Token do bot principal |
+| `DISCORD_TOKEN_2` | Token do segundo bot, opcional |
+| `DISCORD_CLIENT_ID` | Application ID do principal |
+| `DISCORD_GUILD_ID` | ID do servidor de teste |
+| `GEMINI_API_KEY` | Chave do projeto Google AI Studio |
+| `GEMINI_MODEL` | `gemini-4-live` |
+| `REGISTER_COMMANDS` | `true` para registrar `/gui` ao iniciar; depois pode voltar a `false` |
+| `SESSION_SECONDS` | Duração máxima de cada sessão, padrão 600 |
+
+O segundo bot precisa estar instalado no servidor com permissão de voz. Guarde tokens e chave nas variáveis secretas do Render. Não publique `.env`. O Client Secret do Discord não é necessário para este piloto.
+
 ## Teste de cota Gemini
 
 ```bash

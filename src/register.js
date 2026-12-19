@@ -1,14 +1,10 @@
-import { REST, Routes } from 'discord.js';
 import { readConfig } from './config.js';
-import { command } from './commands.js';
+import { registerGuildCommands } from './registration.js';
 
 try {
-  const config = readConfig(process.env, 'register');
-  const rest = new REST({ version: '10' }).setToken(config.token);
-  // Upsert only this command, preserving other commands in the application.
-  await rest.post(Routes.applicationGuildCommands(config.clientId, config.guildId), { body: command.toJSON() });
+  await registerGuildCommands(readConfig(process.env, 'register'));
   console.log('Comando /gui registrado no servidor de teste.');
-} catch (error) {
-  console.error('Falha no registro:', error.message);
+} catch {
+  console.error('Falha no registro. Confira token, Application ID, Guild ID e permissões.');
   process.exitCode = 1;
 }
