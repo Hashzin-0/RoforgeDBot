@@ -25,5 +25,6 @@ export function readConfig(env = process.env, mode = 'bot') {
     token, token2, guildId,
     apiKey: env.GEMINI_API_KEY?.trim(), model, sessionSeconds: seconds,
     voice: env.GEMINI_VOICE?.trim() || 'Charon',
+    intentModel: env.GEMINI_INTENT_MODEL?.trim() || 'gemini-2.5-flash',
   };
 }

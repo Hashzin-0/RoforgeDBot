@@ -3,7 +3,7 @@ import { Type } from '@google/genai';
 export const declarations = [
   {
     name: 'get_call_context',
-    description: 'Consulta informações não secretas da chamada de teste atual.',
+    description: 'Consulta informações da chamada e disponibilidade dos Guis no servidor.',
   },
   {
     name: 'draft_panel',
@@ -20,7 +20,7 @@ export const declarations = [
 ];
 
 export function runTool(name, args, context) {
-  if (name === 'get_call_context') return { status: 'ok', mode: 'piloto', channel: context.channelName };
+  if (name === 'get_call_context') return { status: 'ok', channel: context.channelName, guis: context.getGuiStatus?.() ?? [] };
   if (name === 'draft_panel') {
     if (typeof args?.title !== 'string' || !args.title.trim() || args.title.length > 120 ||
         !Array.isArray(args.elements) || args.elements.length > 30 ||

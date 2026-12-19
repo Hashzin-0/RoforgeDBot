@@ -29,8 +29,9 @@ for (const bot of bots) {
   bot.on('voiceStateUpdate', (before, after) => {
     for (const session of [...sessions.values()]) {
       if (session.channel.guild.id !== after.guild.id) continue;
-      if ((after.id === session.ownerId || after.id === session.group) &&
-          before.channelId === session.channel.id && after.channelId !== session.channel.id) session.close();
+      if (before.channelId !== session.channel.id || after.channelId === session.channel.id) continue;
+      if (after.id === session.group) session.close();
+      else if (session.participants.has(after.id)) session.removeParticipant(after.id);
     }
   });
 }
@@ -95,6 +96,10 @@ async function reserveSession(guildId, channel, userId, excluded = new Set()) {
     if (sessions.get(key) === closed) sessions.delete(key);
     void refreshPanels(guildId);
   }, selected.user.id);
+  session.context.getGuiStatus = () => bots.map((bot, i) => ({
+    gui: i + 1, online: bot.isReady(), installed: bot.guilds.cache.has(guildId),
+    busy: Boolean(bot.user && sessions.has(sessionKey(guildId, bot.user.id))),
+  }));
   sessions.set(key, session);
   console.log('Gui ' + selected.application.id + ' selecionado para o canal ' + channel.id);
   return session;
@@ -176,11 +181,11 @@ primary.on('messageCreate', async (message) => {
 primary.on('interactionCreate', async (interaction) => {
   if (!interaction.inGuild()) return;
   const isCommand = interaction.isChatInputCommand() && interaction.commandName === 'gui';
-  const isPanel = interaction.isButton() && ['gui:join', 'gui:leave', 'gui:refresh'].includes(interaction.customId);
+  const isPanel = interaction.isButton() && ['gui:join', 'gui:participate', 'gui:leave', 'gui:refresh'].includes(interaction.customId);
   if (!isCommand && !isPanel) return;
   const guildId = interaction.guildId;
   const sub = isCommand ? interaction.options.getSubcommand() :
-    ({ 'gui:join': 'entrar', 'gui:leave': 'sair', 'gui:refresh': 'refresh' })[interaction.customId];
+    ({ 'gui:join': 'entrar', 'gui:participate': 'participar', 'gui:leave': 'sair', 'gui:refresh': 'refresh' })[interaction.customId];
   const reply = (content) => interaction.deferred
     ? interaction.editReply({ content })
     : interaction.reply({ content, flags: MessageFlags.Ephemeral });
@@ -207,17 +212,27 @@ primary.on('interactionCreate', async (interaction) => {
     }
     if (sub === 'sair') {
       pending.remove(guildId, interaction.user.id);
-      const owned = guildSessions(guildId).find((session) => session.ownerId === interaction.user.id);
-      if (!owned) return await reply('Nenhuma chamada ativa sua. Solicitações pendentes foram canceladas.');
-      owned.close();
-      return await reply('Chamada encerrada.');
+      const owned = guildSessions(guildId).find((session) => session.participants.has(interaction.user.id));
+      if (!owned) return await reply('Você não está participando de uma chamada do Gui. Solicitações pendentes foram canceladas.');
+      owned.removeParticipant(interaction.user.id);
+      return await reply('Sua participação foi encerrada.');
     }
-    if (sub !== 'entrar') return;
+    if (!['entrar', 'participar'].includes(sub)) return;
     await interaction.deferReply();
     const member = await interaction.guild.members.fetch(interaction.user.id);
     const channel = member.voice.channel;
     if (!channel || channel.type !== ChannelType.GuildVoice) return await reply('Entre em um canal de voz primeiro.');
-    if (guildSessions(guildId).some((session) => session.channel.id === channel.id)) return await reply('Já existe um Gui neste canal.');
+    const existing = guildSessions(guildId).find((session) => session.channel.id === channel.id);
+    if (existing) {
+      if (existing.participants.has(interaction.user.id)) return await reply('Você já participa desta chamada.');
+      await interaction.editReply(voiceNotice);
+      if (existing.closed || interaction.guild.voiceStates.cache.get(interaction.user.id)?.channelId !== channel.id) {
+        return await interaction.followUp({ content: 'A chamada mudou. Tente novamente.', flags: MessageFlags.Ephemeral });
+      }
+      existing.addParticipant(interaction.user.id);
+      return await interaction.followUp({ content: 'Participação ativada. Chame o Gui quando quiser falar com ele.', flags: MessageFlags.Ephemeral });
+    }
+    if (sub === 'participar') return await reply('Não há Gui neste canal. Use /gui entrar para iniciar.');
     const session = await reserveSession(guildId, channel, interaction.user.id);
     if (!session) {
       const secondary = bots[1];

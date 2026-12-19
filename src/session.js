@@ -3,10 +3,11 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import OpusScript from 'opusscript';
 import {
   joinVoiceChannel, entersState, VoiceConnectionStatus, createAudioPlayer,
-  createAudioResource, StreamType, EndBehaviorType,
+  createAudioResource, StreamType, EndBehaviorType, AudioPlayerStatus,
 } from '@discordjs/voice';
 import { monoToDiscord, parseAudioRate } from './audio.js';
 import { declarations, runTool } from './tools.js';
+import { classifyUtterance } from './intent.js';
 
 export class VoiceJoinError extends Error {
   constructor(cause) { super('Falha na conexão de voz Discord.', { cause }); }
@@ -22,6 +23,11 @@ export class VoiceSession {
     this.group = group;
     this.context = { channelName: channel.name };
     this.closed = false;
+    this.participants = new Set([ownerId]);
+    this.inputs = new Map();
+    this.queue = [];
+    this.history = new Map();
+    this.processing = false;
     this.player = createAudioPlayer();
     this.player.on('error', () => console.error('Falha na reprodução de voz.'));
   }
@@ -45,12 +51,14 @@ export class VoiceSession {
     if (this.closed) throw new Error('Sessão encerrada.');
     this.connection.subscribe(this.player);
     const ai = new GoogleGenAI({ apiKey: this.config.apiKey, httpOptions: { apiVersion: 'v1beta' } });
+    this.ai = ai;
     const live = await ai.live.connect({
       model: this.config.model,
       config: {
         responseModalities: [Modality.AUDIO],
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.config.voice } } },
-        systemInstruction: 'Você é Gui, assistente de voz do Roforge. Fale em português brasileiro, de forma breve. Use get_call_context quando perguntarem sobre a chamada. Use draft_panel para demonstrar rascunhos quando solicitado. Explique que rascunhos são temporários e que nenhum projeto real é alterado neste piloto.',
+        outputAudioTranscription: {},
+        systemInstruction: 'Você é Gui, assistente de voz do Roforge. Outros Guis podem atender outras chamadas. Consulte get_call_context para saber a disponibilidade real antes de afirmá-la. Fale em português brasileiro, brevemente. Responda ao participante cujo pedido foi encaminhado. Considere o destinatário e o contexto. Ignore conversas de terceiros, ordens domésticas e despedidas como "tchau amor" ou "falou Luis". Em caso de dúvida, pergunte apenas "Foi comigo?" e aguarde. Use get_call_context para consultar a chamada. Use draft_panel para criar rascunhos temporários quando solicitado. As ferramentas atuais não alteram projetos reais. Em uma despedida dirigida a você, responda brevemente e encerre a conversa com essa pessoa.',
         tools: [{ functionDeclarations: declarations }],
       },
       callbacks: {
@@ -62,7 +70,10 @@ export class VoiceSession {
     if (this.closed) { live.close(); throw new Error('Sessão encerrada.'); }
     this.live = live;
     this.connection.receiver.speaking.on('start', (userId) => {
-      if (userId === this.ownerId) this.receiveOwner();
+      if (this.participants.has(userId)) this.receiveParticipant(userId);
+    });
+    this.player.on(AudioPlayerStatus.Idle, () => {
+      if (this.activeTurn?.complete) this.finishTurn();
     });
     this.timer = setTimeout(() => this.close(), this.config.sessionSeconds * 1000);
     this.timer.unref();
@@ -70,56 +81,124 @@ export class VoiceSession {
       if (this.closed) return;
       entersState(this.connection, VoiceConnectionStatus.Ready, 5000).catch(() => this.close());
     });
-    // Handle an owner who is already speaking when the connection becomes ready.
-    if (this.connection.receiver.speaking.users.has(this.ownerId)) this.receiveOwner();
+    for (const userId of this.participants) {
+      if (this.connection.receiver.speaking.users.has(userId)) this.receiveParticipant(userId);
+    }
   }
 
-  receiveOwner() {
-    if (this.closed || !this.live || this.input) return;
+  addParticipant(userId) {
+    if (!this.closed) this.participants.add(userId);
+  }
+
+  removeParticipant(userId) {
+    if (!this.participants.delete(userId)) return;
+    this.inputs.get(userId)?.destroy();
+    this.history.delete(userId);
+    this.queue = this.queue.filter((item) => item.userId !== userId);
+    if (this.activeTurn?.userId === userId) {
+      this.activeTurn.cancelled = true;
+      this.stopOutput();
+    }
+    if (!this.participants.size) { this.close(); return; }
+    if (this.ownerId === userId) this.ownerId = this.participants.values().next().value;
+  }
+
+  receiveParticipant(userId) {
+    if (this.closed || !this.live || !this.participants.has(userId) || this.inputs.has(userId)) return;
     const decoder = new OpusScript(16000, 1, OpusScript.Application.VOIP);
-    const stream = this.connection.receiver.subscribe(this.ownerId, {
+    const stream = this.connection.receiver.subscribe(userId, {
       end: { behavior: EndBehaviorType.AfterSilence, duration: 700 },
     });
-    this.input = stream;
-    let finished = false;
+    this.inputs.set(userId, stream);
+    const chunks = [];
+    let bytes = 0, finished = false, oversized = false;
     const finish = () => {
       if (finished) return;
       finished = true;
       decoder.delete();
-      if (this.input === stream) this.input = undefined;
-      if (!this.closed && this.live) {
-        try { this.live.sendRealtimeInput({ audioStreamEnd: true }); } catch { this.close(); }
+      if (this.inputs.get(userId) === stream) this.inputs.delete(userId);
+      if (!this.closed && !oversized && bytes >= 3200 && this.participants.has(userId)) {
+        this.enqueue({ userId, pcm: Buffer.concat(chunks) });
       }
     };
     stream.on('data', (packet) => {
-      if (this.closed || !this.live) return;
+      if (this.closed || !this.participants.has(userId)) { stream.destroy(); return; }
       try {
         const pcm = decoder.decode(packet);
-        if (pcm.length) this.live.sendRealtimeInput({
-          audio: { data: pcm.toString('base64'), mimeType: 'audio/pcm;rate=16000' },
-        });
-      } catch { console.error('Falha ao processar pacote de voz.'); }
+        bytes += pcm.length;
+        if (bytes > 16000 * 2 * 12) { oversized = true; stream.destroy(); return; }
+        chunks.push(pcm);
+      } catch { oversized = true; stream.destroy(); }
     });
     stream.once('end', finish);
     stream.once('close', finish);
     stream.once('error', finish);
   }
 
+  enqueue(item) {
+    if (this.closed || this.queue.length >= 8) return;
+    this.queue.push(item);
+    void this.processQueue();
+  }
+
+  async processQueue() {
+    if (this.processing || this.activeTurn || this.closed) return;
+    this.processing = true;
+    try {
+      while (this.queue.length && !this.closed && !this.activeTurn) {
+        const { userId, pcm } = this.queue.shift();
+        if (!this.participants.has(userId)) continue;
+        const prior = this.history.get(userId);
+        let result;
+        try {
+          result = await classifyUtterance(this.ai, this.config.intentModel, pcm,
+            prior && Date.now() - prior.time < 45000 ? { request: prior.request, reply: prior.reply } : null);
+        } catch { console.warn('Falha na classificação de intenção; fala ignorada.'); continue; }
+        if (this.closed || !this.participants.has(userId) || !result ||
+            !['addressed', 'farewell'].includes(result.intent)) continue;
+        this.activeTurn = { userId, farewell: result.intent === 'farewell', reply: '', complete: false };
+        this.history.set(userId, { request: result.transcript, reply: '', time: Date.now() });
+        try {
+          this.live.sendRealtimeInput({ audio: { data: pcm.toString('base64'), mimeType: 'audio/pcm;rate=16000' } });
+          this.live.sendRealtimeInput({ audioStreamEnd: true });
+          this.turnTimer = setTimeout(() => this.close(), 45000);
+          this.turnTimer.unref();
+        } catch { this.close(); }
+      }
+    } finally {
+      this.processing = false;
+      if (!this.activeTurn && this.queue.length && !this.closed) void this.processQueue();
+    }
+  }
+
+  finishTurn() {
+    const turn = this.activeTurn;
+    if (!turn) return;
+    clearTimeout(this.turnTimer);
+    const prior = this.history.get(turn.userId);
+    if (prior) { prior.reply = turn.reply.slice(-2000); prior.time = Date.now(); }
+    this.activeTurn = undefined;
+    if (turn.farewell) this.removeParticipant(turn.userId);
+    void this.processQueue();
+  }
+
   handleMessage(message) {
-    if (this.closed) return;
+    if (this.closed || !this.activeTurn) return;
     try {
       if (message.toolCall?.functionCalls?.length && this.live) {
         const responses = message.toolCall.functionCalls.map((call) => ({
           id: call.id, name: call.name,
-          response: runTool(call.name, call.args, this.context),
+          response: this.activeTurn.cancelled || this.activeTurn.farewell
+            ? { error: 'Ferramenta indisponível neste turno.' } : runTool(call.name, call.args, this.context),
         }));
         this.live.sendToolResponse({ functionResponses: responses });
       }
       const content = message.serverContent;
       if (!content) return;
-      if (content.interrupted) this.stopOutput();
+      if (content.outputTranscription?.text) this.activeTurn.reply = (this.activeTurn.reply + content.outputTranscription.text).slice(-2000);
+      if (content.interrupted || this.activeTurn.cancelled) this.stopOutput();
       for (const part of content.modelTurn?.parts ?? []) {
-        if (!part.inlineData?.data) continue;
+        if (this.activeTurn.cancelled || !part.inlineData?.data) continue;
         const rate = parseAudioRate(part.inlineData.mimeType || 'audio/pcm;rate=24000');
         const pcm = monoToDiscord(Buffer.from(part.inlineData.data, 'base64'), rate);
         if (!this.output) {
@@ -135,9 +214,13 @@ export class VoiceSession {
         }
         this.output.write(pcm);
       }
-      if (content.turnComplete && this.output) {
-        this.output.end();
-        this.output = undefined;
+      if (content.turnComplete) {
+        this.activeTurn.complete = true;
+        if (this.output) {
+          this.output.end();
+          this.output = undefined;
+        }
+        if (this.player.state.status === AudioPlayerStatus.Idle) this.finishTurn();
       }
     } catch { console.error('Falha ao processar resposta do Gemini.'); this.stopOutput(); }
   }
@@ -152,7 +235,11 @@ export class VoiceSession {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
-    this.input?.destroy();
+    clearTimeout(this.turnTimer);
+    for (const stream of this.inputs.values()) stream.destroy();
+    this.inputs.clear();
+    this.queue = [];
+    this.history.clear();
     this.stopOutput();
     try { this.live?.close(); } catch { /* already closed */ }
     try { this.connection?.destroy(); } catch { /* already destroyed */ }
