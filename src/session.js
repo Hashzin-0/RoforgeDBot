@@ -23,6 +23,7 @@ export class VoiceSession {
   }
 
   async start() {
+    if (this.closed) throw new Error('Sessão encerrada.');
     this.connection = joinVoiceChannel({
       group: this.group,
       channelId: this.channel.id,

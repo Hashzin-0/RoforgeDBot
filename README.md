@@ -6,7 +6,12 @@ Piloto de voz do Gui no Discord com **Gemini 4 Live** (`gemini-4-live`). O servi
 
 - `/gui entrar` seleciona um bot disponível para o canal do solicitante.
 - `/gui status` mostra quantos Guis estão ocupados no servidor.
-- `/gui sair` encerra a chamada iniciada pelo próprio usuário.
+- `/gui sair` encerra a chamada iniciada pelo próprio usuário e cancela sua solicitação pendente.
+- `/gui painel` publica um painel Components V2 com botões de chamada, saída e atualização. Exige Gerenciar Servidor.
+
+Se o principal estiver ocupado e o segundo bot ainda não estiver instalado, a solicitação oferece um link oficial do Discord com o servidor e as permissões de voz preenchidos. Um administrador autoriza a instalação. O evento de entrada do segundo bot retoma a solicitação se o usuário continuar no canal, houver permissões e ela tiver menos de 10 minutos. As solicitações pendentes ficam em memória e são perdidas ao reiniciar o serviço. Se o painel não tiver sido atualizado após reinício, use Atualizar.
+
+O Discord exige autorização humana para instalar o bot no servidor. Os botões não concedem permissões por conta própria. O link abre diretamente o fluxo do Discord, sem exigir uma página intermediária no Roforge. Para instalação por administradores de outros servidores, habilite a instalação por terceiros do segundo aplicativo no Developer Portal, quando aplicável.
 
 Somente a voz do solicitante é enviada ao Gemini. A resposta é audível no canal. As ferramentas de demonstração consultam a chamada e criam rascunhos temporários de painéis. Elas ainda não modificam projetos reais do Roforge.
 
@@ -14,7 +19,7 @@ Somente a voz do solicitante é enviada ao Gemini. A resposta é audível no can
 
 Requisitos Node.js 24.17 ou superior, npm, conexão persistente e acesso de saída UDP para voz.
 
-1. Crie duas aplicações de bot no [Discord Developer Portal](https://discord.com/developers/applications). Convide ambas ao mesmo servidor com permissões View Channel, Connect e Speak. Registre os comandos apenas na aplicação principal, usando `applications.commands` e `bot`.
+1. Crie duas aplicações de bot no [Discord Developer Portal](https://discord.com/developers/applications). Convide o principal ao servidor com permissões View Channel, Connect e Speak. O segundo pode ser instalado pelo painel quando necessário. Registre os comandos apenas na aplicação principal, usando `applications.commands` e `bot`.
 2. Copie `.env.example` para `.env`. Preencha o token principal, o segundo token, o Application ID principal, o ID do servidor de teste e a chave Gemini. Mantenha os tokens privados.
 3. Execute no diretório do projeto.
 
@@ -52,7 +57,7 @@ O plano Free pode suspender serviços após 15 minutos sem tráfego recebido. Pi
 | `REGISTER_COMMANDS` | `true` para registrar `/gui` ao iniciar; depois pode voltar a `false` |
 | `SESSION_SECONDS` | Duração máxima de cada sessão, padrão 600 |
 
-O segundo bot precisa estar instalado no servidor com permissão de voz. Guarde tokens e chave nas variáveis secretas do Render. Não publique `.env`. O Client Secret do Discord não é necessário para este piloto.
+O segundo bot precisa estar instalado no servidor com permissão de voz para receber uma chamada. Guarde tokens e chave nas variáveis secretas do Render. Não publique `.env`. O Client Secret do Discord não é necessário para este piloto.
 
 ## Teste de cota Gemini
 
