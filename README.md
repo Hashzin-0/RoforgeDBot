@@ -1,6 +1,6 @@
 # RoforgeDBot
 
-Piloto do Gui para uma chamada de voz no Discord, usando Gemini Live API e o modelo padrão `gemini-live-1`. O serviço usa um único bot oficial e atende um canal por servidor de cada vez.
+Piloto do Gui para uma chamada de voz no Discord, usando Gemini Live API e o modelo padrão `gemini-live-duplex-1`. O serviço usa um único bot oficial e atende um canal por servidor de cada vez.
 
 ## O que testar
 
@@ -30,7 +30,7 @@ Entre em um canal de voz e execute `/gui entrar`. O comando registra-se apenas n
 
 ## Modelo e ferramentas
 
-O padrão é `GEMINI_MODEL=gemini-live-1`. A conexão usa o SDK oficial `@google/genai` via Live API WebSocket (`BidiGenerateContent`). É possível alterar o ID no ambiente para testar outro modelo compatível. A disponibilidade e os custos dependem da conta e das cotas do Google.
+O padrão é `GEMINI_MODEL=gemini-live-duplex-1`. A conexão usa o SDK oficial `@google/genai` via Live Interactions API `v1beta` sobre WebSocket. O Duplex exige esse protocolo e áudio PCM contínuo, inclusive silêncio. A reprodução é cadenciada em frames de 20 ms. Este adaptador aceita apenas o Duplex 1. Se já tiver um `.env` antigo, atualize `GEMINI_MODEL`. A disponibilidade e os custos dependem da conta e das cotas do Google.
 
 As ferramentas `get_call_context` e `draft_panel` são locais. A integração autenticada com a API/MCP do Roforge fica para a próxima etapa. O bot não possui acesso a contas ou projetos reais neste piloto.
 
@@ -39,13 +39,15 @@ As ferramentas `get_call_context` e `draft_panel` são locais. A integração au
 - Hospede como processo persistente. Funções HTTP de curta duração não mantêm a chamada de voz.
 - O áudio do solicitante é enviado ao Google durante a sessão. Informe os participantes e verifique os termos de tratamento de dados antes de uso público.
 - O recebimento de áudio depende de `@discordjs/voice`; a própria biblioteca informa que o Discord não documenta o recebimento e sua estabilidade não é garantida.
+- O Duplex não é indicado para escuta permanente. O envio contínuo de silêncio também conta como uso ativo. O Google informa que o modelo é otimizado para inglês e a qualidade em português pode variar.
 - O Discord e o Gemini exigem credenciais válidas. Nunca publique o arquivo `.env`.
 - Para diagnosticar falhas, confira permissões do canal, conectividade UDP, suporte ao modelo e cotas do Gemini. O piloto não armazena transcrições.
 
 ## Referências
 
 - [Gemini Live API](https://aistudio.google.com/docs/live-api)
-- [Gemini Live 1](https://aistudio.google.com/docs/models/gemini-live-1)
+- [Gemini Live Duplex 1](https://aistudio.google.com/docs/models/gemini-live-duplex-1)
 - [Function calling no Live](https://aistudio.google.com/docs/live-api/tools)
+- [Protocolo Duplex](https://aistudio.google.com/docs/live-api/duplex)
 - [Discord Voice](https://docs.discord.com/developers/topics/voice-connections)
 - [discord.js voice](https://discord.js.org/docs/packages/voice/main)

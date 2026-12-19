@@ -11,12 +11,16 @@ export function readConfig(env = process.env, mode = 'bot') {
   for (const key of ['DISCORD_CLIENT_ID', 'DISCORD_GUILD_ID']) {
     if (env[key] && !/^\d{17,20}$/.test(env[key])) throw new Error(key + ' inválido.');
   }
+  const model = env.GEMINI_MODEL?.trim() || 'gemini-live-duplex-1';
+  if (mode === 'bot' && model !== 'gemini-live-duplex-1') {
+    throw new Error('Este adaptador exige GEMINI_MODEL=gemini-live-duplex-1.');
+  }
   return {
     token: env.DISCORD_TOKEN,
     clientId: env.DISCORD_CLIENT_ID,
     guildId: env.DISCORD_GUILD_ID,
     apiKey: env.GEMINI_API_KEY,
-    model: env.GEMINI_MODEL?.trim() || 'gemini-live-1',
+    model,
     sessionSeconds: seconds,
   };
 }
