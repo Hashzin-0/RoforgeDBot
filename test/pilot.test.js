@@ -10,9 +10,8 @@ import { runTool } from '../src/tools.js';
 import { command } from '../src/commands.js';
 
 test('modelo atual e configuração validada', () => {
-  assert.equal(readConfig({ DISCORD_TOKEN: 'test', GEMINI_API_KEY: 'test' }).model, 'gemini-live-duplex-1');
+  assert.equal(readConfig({ DISCORD_TOKEN: 'test', GEMINI_API_KEY: 'test' }).model, 'gemini-4-live');
   assert.throws(() => readConfig({}), /Variáveis ausentes/);
-  assert.throws(() => readConfig({ DISCORD_TOKEN: 't', GEMINI_API_KEY: 'k', GEMINI_MODEL: 'gemini-live-1' }), /Duplex|duplex/);
   assert.throws(() => readConfig({ DISCORD_TOKEN: 't', GEMINI_API_KEY: 'k', SESSION_SECONDS: '0' }), /SESSION_SECONDS/);
 });
 

@@ -1,23 +1,22 @@
 # RoforgeDBot
 
-Piloto do Gui para uma chamada de voz no Discord, usando Gemini Live API e o modelo padrão `gemini-live-duplex-1`. O serviço usa um único bot oficial e atende um canal por servidor de cada vez.
+Piloto de voz do Gui no Discord com **Gemini 4 Live** (`gemini-4-live`). O serviço pode operar uma ou duas identidades oficiais de bot. Cada identidade atende um canal de voz por servidor, com as mesmas ferramentas locais durante a chamada.
 
-## O que testar
+## Comandos
 
-- `/gui entrar` conecta ao canal de voz de quem executou o comando e informa publicamente como o áudio será processado.
-- `/gui status` mostra a disponibilidade no servidor.
-- `/gui sair` encerra a sessão iniciada pelo próprio usuário.
-- Gui conversa em português brasileiro e pode consultar o contexto da chamada ou criar um rascunho temporário de painel por function calling.
+- `/gui entrar` seleciona um bot disponível para o canal do solicitante.
+- `/gui status` mostra quantos Guis estão ocupados no servidor.
+- `/gui sair` encerra a chamada iniciada pelo próprio usuário.
 
-Neste piloto, somente o áudio de quem iniciou a sessão é enviado ao Gemini. A resposta do bot é audível para todos no canal. Os rascunhos ficam apenas na memória da sessão e não alteram projetos reais do Roforge. Nenhum áudio é gravado em disco pelo bot.
+Somente a voz do solicitante é enviada ao Gemini. A resposta é audível no canal. As ferramentas de demonstração consultam a chamada e criam rascunhos temporários de painéis. Elas ainda não modificam projetos reais do Roforge.
 
 ## Configuração
 
-Requisitos: Node.js 24.17 ou superior, npm e acesso de saída ao Discord e ao Google. O processo precisa de conexão persistente e UDP para voz.
+Requisitos Node.js 24.17 ou superior, npm, conexão persistente e acesso de saída UDP para voz.
 
-1. Crie uma aplicação no [Discord Developer Portal](https://discord.com/developers/applications). Copie o token do bot e o Application ID. Convide o bot ao servidor de teste com os escopos `bot` e `applications.commands`. Conceda View Channel, Connect e Speak nos canais usados.
-2. Copie `.env.example` para `.env`. Preencha `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_GUILD_ID` e `GEMINI_API_KEY`. Obtenha a chave no [Google AI Studio](https://aistudio.google.com/). Mantenha esses valores privados.
-3. Execute os comandos abaixo no diretório do projeto.
+1. Crie duas aplicações de bot no [Discord Developer Portal](https://discord.com/developers/applications). Convide ambas ao mesmo servidor com permissões View Channel, Connect e Speak. Registre os comandos apenas na aplicação principal, usando `applications.commands` e `bot`.
+2. Copie `.env.example` para `.env`. Preencha o token principal, o segundo token, o Application ID principal, o ID do servidor de teste e a chave Gemini. Mantenha os tokens privados.
+3. Execute no diretório do projeto.
 
 ```bash
 npm ci
@@ -26,28 +25,28 @@ npm run register
 npm start
 ```
 
-Entre em um canal de voz e execute `/gui entrar`. O comando registra-se apenas no servidor configurado, para facilitar o teste. Use `/gui sair` para desconectar. A sessão também termina quando o solicitante sai do canal ou ao atingir `SESSION_SECONDS` (padrão 600).
+O bot principal recebe comandos e menções e pode responder no chat. O segundo bot atua exclusivamente em voz. Ele não recebe eventos de mensagens, não registra comandos e não envia mensagens de texto. O principal só o seleciona quando não está disponível para a chamada e o segundo possui permissão no canal. Convide o segundo apenas com o escopo `bot`, com View Channel, Connect e Speak, sem Send Messages. O principal precisa de Send Messages para responder a menções.
 
-## Modelo e ferramentas
+O segundo token é opcional para testar um único bot. Com ambos conectados, duas pessoas em canais diferentes podem executar `/gui entrar`. A distribuição usa identidades Discord distintas e uma sessão Gemini por chamada. O bot encerra quando o solicitante sai do canal ou ao atingir `SESSION_SECONDS`.
 
-O padrão é `GEMINI_MODEL=gemini-live-duplex-1`. A conexão usa o SDK oficial `@google/genai` via Live Interactions API `v1beta` sobre WebSocket. O Duplex exige esse protocolo e áudio PCM contínuo, inclusive silêncio. A reprodução é cadenciada em frames de 20 ms. Este adaptador aceita apenas o Duplex 1. Se já tiver um `.env` antigo, atualize `GEMINI_MODEL`. A disponibilidade e os custos dependem da conta e das cotas do Google.
+## Teste de cota Gemini
 
-As ferramentas `get_call_context` e `draft_panel` são locais. A integração autenticada com a API/MCP do Roforge fica para a próxima etapa. O bot não possui acesso a contas ou projetos reais neste piloto.
+```bash
+npm run probe:two
+```
 
-## Operação e privacidade
+Abre duas conexões Live simultaneamente com a mesma chave, mantém ambas por três segundos e encerra as sessões. O teste pode consumir cota e gerar uso faturável conforme o plano. Execute sem outras sessões ativas para medir a capacidade disponível. O resultado confirma apenas a aceitação naquele momento, sem garantir capacidade futura.
 
-- Hospede como processo persistente. Funções HTTP de curta duração não mantêm a chamada de voz.
-- O áudio do solicitante é enviado ao Google durante a sessão. Informe os participantes e verifique os termos de tratamento de dados antes de uso público.
-- O recebimento de áudio depende de `@discordjs/voice`; a própria biblioteca informa que o Discord não documenta o recebimento e sua estabilidade não é garantida.
-- O Duplex não é indicado para escuta permanente. O envio contínuo de silêncio também conta como uso ativo. O Google informa que o modelo é otimizado para inglês e a qualidade em português pode variar.
-- O Discord e o Gemini exigem credenciais válidas. Nunca publique o arquivo `.env`.
-- Para diagnosticar falhas, confira permissões do canal, conectividade UDP, suporte ao modelo e cotas do Gemini. O piloto não armazena transcrições.
+## Integração
+
+O SDK oficial `@google/genai` conecta ao Gemini 4 Live por `BidiGenerateContent` em `v1beta`, com function calling. O áudio Opus do Discord é convertido para PCM de 16 kHz; a resposta PCM é convertida para reprodução no canal.
+
+O processo exige hospedagem persistente. O recebimento de áudio depende de `@discordjs/voice`, cuja documentação alerta que o Discord não documenta esse recurso. Informe os participantes sobre o processamento de voz. O piloto não grava áudio em disco nem armazena transcrições.
 
 ## Referências
 
+- [Gemini 4 Live](https://aistudio.google.com/docs/models/gemini-4-live)
 - [Gemini Live API](https://aistudio.google.com/docs/live-api)
-- [Gemini Live Duplex 1](https://aistudio.google.com/docs/models/gemini-live-duplex-1)
 - [Function calling no Live](https://aistudio.google.com/docs/live-api/tools)
-- [Protocolo Duplex](https://aistudio.google.com/docs/live-api/duplex)
+- [Cotas Gemini](https://aistudio.google.com/docs/rate-limits#gemini-4-live)
 - [Discord Voice](https://docs.discord.com/developers/topics/voice-connections)
-- [discord.js voice](https://discord.js.org/docs/packages/voice/main)

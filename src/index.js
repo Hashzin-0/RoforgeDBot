@@ -2,48 +2,84 @@ import { Client, GatewayIntentBits, ChannelType, PermissionFlagsBits, MessageFla
 import { readConfig } from './config.js';
 import { voiceNotice } from './commands.js';
 import { VoiceSession } from './session.js';
+import { availableBot, sessionKey } from './pool.js';
 
 const config = readConfig();
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
+const tokens = [config.token, config.token2].filter(Boolean);
+const bots = tokens.map((_, index) => new Client({
+  intents: [
+    GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates,
+    ...(index === 0 ? [GatewayIntentBits.GuildMessages] : []),
+  ],
+}));
+const primary = bots[0];
 const sessions = new Map();
 
-client.once('ready', () => console.log('Gui conectado como ' + client.user.tag));
-client.on('error', () => console.error('Erro no cliente Discord.'));
+for (const bot of bots) {
+  bot.once('ready', () => console.log('Gui conectado como ' + bot.user.tag));
+  bot.on('error', () => console.error('Erro no cliente Discord.'));
+  bot.on('voiceStateUpdate', (before, after) => {
+    for (const session of [...sessions.values()]) {
+      if (session.channel.guild.id !== after.guild.id) continue;
+      if ((after.id === session.ownerId || after.id === session.group) &&
+          before.channelId === session.channel.id && after.channelId !== session.channel.id) session.close();
+    }
+  });
+}
 
-client.on('interactionCreate', async (interaction) => {
+// Only the primary receives message events. The voice worker has no
+// message/interaction handlers and never sends text messages.
+primary.on('messageCreate', async (message) => {
+  if (!message.inGuild() || message.author.bot || !message.mentions.users.has(primary.user.id)) return;
+  try {
+    await message.reply({
+      content: 'Gui disponível. Use /gui entrar, /gui sair ou /gui status para controlar a chamada.',
+      allowedMentions: { repliedUser: false, parse: [] },
+    });
+  } catch { console.error('Falha ao responder menção do Gui principal.'); }
+});
+
+primary.on('interactionCreate', async (interaction) => {
   if (!interaction.isChatInputCommand() || interaction.commandName !== 'gui' || !interaction.inGuild()) return;
   const guildId = interaction.guildId;
   const sub = interaction.options.getSubcommand();
-  const current = sessions.get(guildId);
+  const inGuild = () => [...sessions.values()].filter((session) => session.channel.guild.id === guildId);
   const reply = (content) => interaction.deferred
     ? interaction.editReply({ content })
     : interaction.reply({ content, flags: MessageFlags.Ephemeral });
   try {
     if (sub === 'status') {
-      return await reply(current ? 'Gui ocupado em ' + current.channel.name + '.' : 'Gui disponível.');
+      return await reply(inGuild().length + '/' + bots.length + ' Guis ocupados neste servidor.');
     }
     if (sub === 'sair') {
-      if (!current) return await reply('Nenhuma chamada ativa.');
-      if (current.ownerId !== interaction.user.id) return await reply('Só quem iniciou pode encerrar.');
-      current.close();
+      const owned = inGuild().find((session) => session.ownerId === interaction.user.id);
+      if (!owned) return await reply('Você não iniciou uma chamada ativa.');
+      owned.close();
       return await reply('Chamada encerrada.');
     }
     if (sub !== 'entrar') return;
-    if (current) return await reply('Gui já está ocupado em ' + current.channel.name + '.');
     await interaction.deferReply();
     const member = await interaction.guild.members.fetch(interaction.user.id);
     const channel = member.voice.channel;
     if (!channel || channel.type !== ChannelType.GuildVoice) return await reply('Entre em um canal de voz primeiro.');
-    const permissions = channel.permissionsFor(interaction.guild.members.me);
-    if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.Speak])) {
-      return await reply('Gui precisa de permissão para ver, conectar e falar nesse canal.');
+    if (inGuild().some((session) => session.channel.id === channel.id)) return await reply('Já existe um Gui neste canal.');
+    const candidates = new Map();
+    for (const bot of bots) {
+      if (!bot.isReady()) continue;
+      const guild = bot.guilds.cache.get(guildId);
+      const botChannel = guild?.channels.cache.get(channel.id);
+      const permissions = botChannel?.permissionsFor(guild.members.me);
+      if (permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.Speak])) {
+        candidates.set(bot, botChannel);
+      }
     }
-    // Reserve before awaiting network operations to prevent two simultaneous joins.
-    const session = new VoiceSession(config, channel, interaction.user.id, (closed) => {
-      if (sessions.get(guildId) === closed) sessions.delete(guildId);
-    });
-    if (sessions.has(guildId)) return await reply('Gui já está ocupado.');
-    sessions.set(guildId, session);
+    const selected = availableBot(bots, sessions, guildId, (bot) => candidates.has(bot));
+    if (!selected) return await reply('Nenhum Gui disponível com permissão neste canal.');
+    const key = sessionKey(guildId, selected.user.id);
+    const session = new VoiceSession(config, candidates.get(selected), interaction.user.id, (closed) => {
+      if (sessions.get(key) === closed) sessions.delete(key);
+    }, selected.user.id);
+    sessions.set(key, session);
     try {
       await interaction.editReply(voiceNotice);
       await session.start();
@@ -59,20 +95,19 @@ client.on('interactionCreate', async (interaction) => {
   }
 });
 
-client.on('voiceStateUpdate', (before, after) => {
-  const session = sessions.get(after.guild.id);
-  if (!session) return;
-  if (after.id === session.ownerId && before.channelId === session.channel.id && after.channelId !== session.channel.id) session.close();
-  if (after.id === client.user?.id && before.channelId === session.channel.id && after.channelId !== session.channel.id) session.close();
-});
-
 function shutdown() {
   for (const session of [...sessions.values()]) session.close();
-  client.destroy();
+  for (const bot of bots) bot.destroy();
 }
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
-await client.login(config.token).catch(() => {
-  console.error('Falha no login do Discord. Confira DISCORD_TOKEN.');
+try {
+  await Promise.all(bots.map((bot, i) => bot.login(tokens[i])));
+  if (bots.length === 2 && bots[0].user.id === bots[1].user.id) {
+    throw new Error('As duas identidades Discord devem ser diferentes.');
+  }
+} catch {
+  console.error('Falha no login do Discord. Confira os tokens dos bots.');
+  shutdown();
   process.exitCode = 1;
-});
+}

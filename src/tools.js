@@ -1,3 +1,5 @@
+import { Type } from '@google/genai';
+
 export const declarations = [
   {
     name: 'get_call_context',
@@ -7,10 +9,10 @@ export const declarations = [
     name: 'draft_panel',
     description: 'Cria um rascunho textual temporário de um painel para demonstração. Não modifica projetos no Roforge.',
     parameters: {
-      type: 'object',
+      type: Type.OBJECT,
       properties: {
-        title: { type: 'string' },
-        elements: { type: 'array', items: { type: 'string' } },
+        title: { type: Type.STRING },
+        elements: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
       required: ['title', 'elements'],
     },
@@ -31,3 +33,4 @@ export function runTool(name, args, context) {
   }
   return { error: 'Ferramenta desconhecida.' };
 }
+
