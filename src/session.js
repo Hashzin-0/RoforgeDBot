@@ -1,3 +1,4 @@
+import { dequeueFair } from './fair-queue.js';
 import { PassThrough } from 'node:stream';
 import { GoogleGenAI, Modality } from '@google/genai';
 import OpusScript from 'opusscript';
@@ -153,7 +154,7 @@ export class VoiceSession {
   }
 
   enqueue(item) {
-    if (this.closed || this.queue.length >= 8) return;
+    if (this.closed || this.queue.length >= 16 || this.queue.filter(x=>x.userId===item.userId).length>=3) return;
     this.queue.push(item);
     void this.processQueue();
   }
@@ -163,9 +164,12 @@ export class VoiceSession {
     this.processing = true;
     try {
       while (this.queue.length && !this.closed && !this.activeTurn) {
-        const { userId, pcm } = this.queue.shift();
+        const { userId, pcm } = dequeueFair(this.queue,this.lastServed);
+        this.lastServed=userId;
         if (!this.participants.has(userId)) continue;
         const prior = this.history.get(userId);
+        let memory={enabled:false,history:[],epoch:0};
+        try { if(this.bridge)memory=await this.bridge('planning',{data:{op:'memory_get',user:userId}}); } catch {}
         const pending = this.clarifications.get(userId);
         const clarification = pending && Date.now() - pending.time < 20000 ? pending : null;
         if (pending && !clarification) this.clarifications.delete(userId);
@@ -173,7 +177,8 @@ export class VoiceSession {
         try {
           result = await this.classify(this.ai, this.config.intentModel, pcm,
             clarification ? { clarification: clarification.transcript } :
-              prior && Date.now() - prior.time < 45000 ? { request: prior.request, reply: prior.reply } : null,
+              memory.enabled && prior && Date.now() - prior.time < 45000 ? { request: prior.request, reply: prior.reply } :
+                memory.enabled && memory.history.length ? {recent:memory.history.slice(-3)} : null,
             this.config.openRouterKey);
           if (result?.intent === 'confirm' && clarification) {
             result = { intent: await this.classifyText(clarification.transcript, { confirmed: true }, this.config.openRouterKey), transcript: clarification.transcript };
@@ -212,8 +217,6 @@ export class VoiceSession {
         } else {
           if (!['addressed', 'farewell'].includes(result.intent)) continue;
           this.clarifications.delete(userId);
-          let memory={enabled:false,history:[]};
-          try { memory=await this.bridge('planning',{data:{op:'memory_get',user:userId}}); } catch {}
           if(this.liveOwner!==userId || !memory.enabled || this.memoryEpoch!==memory.epoch){
             try { await this.openLive(userId,memory.enabled?memory.history:[]); this.memoryEpoch=memory.epoch; }
             catch { this.close(); continue; }
