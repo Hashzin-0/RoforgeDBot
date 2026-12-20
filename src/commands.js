@@ -6,7 +6,7 @@ export const command = new SlashCommandBuilder()
   .setContexts(InteractionContextType.Guild)
   .addSubcommand((sub) => sub.setName('entrar').setDescription('Inicia uma chamada e autoriza o envio da sua voz ao Gemini'))
   .addSubcommand((sub) => sub.setName('conectar').setDescription('Vincula sua conta Roforge')
-    .addStringOption(o=>o.setName('codigo').setDescription('Código gerado no perfil Roforge').setRequired(true).setMinLength(32).setMaxLength(32)))
+    .addStringOption(o=>o.setName('codigo').setDescription('Código opcional gerado no perfil Roforge').setRequired(false).setMinLength(32).setMaxLength(32)))
   .addSubcommand((sub) => sub.setName('privacidade').setDescription('Configura ou revoga consentimento de voz')
     .addStringOption(o=>o.setName('acao').setDescription('Ação').setRequired(true).addChoices(
       {name:'Ativar no servidor',value:'ativar'},{name:'Desativar no servidor',value:'desativar'},

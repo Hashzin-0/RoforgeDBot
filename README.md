@@ -108,8 +108,10 @@ e a chave Gemini. As chaves nunca devem ir para o navegador.
    `/gui privacidade`. Restrições anteriores são preservadas. Se o bot não puder
    aplicar a política, a chamada é encerrada. O bot restaura apenas os bloqueios
    que registrou, inclusive ao voltar à voz após reinício.
-5. Para salvar rascunhos, gere um código em **Perfil → Discord · Gui** e use
-   `/gui conectar` com o código. Os rascunhos aparecem no perfil Roforge.
+5. Use `/gui conectar` e abra o botão privado para vincular sua conta. Se já
+   estiver autenticado no Roforge, o fluxo reutiliza a sessão e retorna ao
+   Discord após a autorização. Também é possível conectar diretamente em
+   **Perfil → Discord · Gui**. O código manual continua opcional.
 
 O Google transcreve a fala autorizada. O SDK OpenRouter envia o texto ao roteador
 `openrouter/free` para classificar contexto. O modelo gratuito pode variar e
@@ -119,7 +121,10 @@ executa ferramentas antes de esclarecer a intenção.
 
 ## Ferramentas do Roforge no Discord
 
-Vincule a conta em **Perfil → Discord · Gui** e use `/gui conectar`.
+Use `/gui conectar` sem código ou conecte em **Perfil → Discord · Gui**.
+Configure o OAuth da aplicação principal no Vercel conforme
+`docs/discord-account-linking.md` no repositório Roforge. Registre os comandos
+novamente com `REGISTER_COMMANDS=true` após atualizar o bot.
 No comando `/roforge ferramentas`, consulte nomes e contratos. Em
 `/roforge executar`, informe a ferramenta e os argumentos JSON, diretamente
 ou em um arquivo de até 100 KB. A conclusão é privada. O autocomplete sugere nomes.

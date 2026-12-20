@@ -374,8 +374,23 @@ primary.on('interactionCreate', async (interaction) => {
   try {
     if (sub === 'conectar') {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      await bridge('claim', { discordId: interaction.user.id, code: interaction.options.getString('codigo', true) });
-      return await interaction.editReply('Conta Discord vinculada ao Roforge.');
+      const code = interaction.options.getString('codigo');
+      if (code) {
+        await bridge('claim', { discordId: interaction.user.id, code });
+        return await interaction.editReply('Conta Discord vinculada ao Roforge.');
+      }
+      const { ticket } = await bridge('connect_start', {
+        discordId: interaction.user.id, guildId, channelId: interaction.channelId
+      });
+      if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw new Error('Ticket inválido.');
+      const url = new URL('/discord/conectar', config.bridgeUrl);
+      url.searchParams.set('ticket', ticket);
+      const row = new ActionRowBuilder().addComponents(new ButtonBuilder()
+        .setStyle(ButtonStyle.Link).setLabel('Conectar ao Roforge').setURL(url.toString()));
+      return await interaction.editReply({
+        content: 'Abra o Roforge para vincular sua conta. Depois da autorização, você volta ao Discord automaticamente. O link expira em 10 minutos.',
+        components: [row]
+      });
     }
     if(sub==='memoria'){
       const action=interaction.options.getString('acao',true);
