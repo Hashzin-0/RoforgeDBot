@@ -5,9 +5,12 @@ export function createBridge(config, fetchImpl = fetch) {
   return async (action, data = {}) => {
     const response = await fetchImpl(url, {
       method: 'POST', headers: { Authorization: 'Bearer ' + config.bridgeSecret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, ...data }), signal: AbortSignal.timeout(10000), redirect: 'error',
+      body: JSON.stringify({ action, ...data }), signal: AbortSignal.timeout(action.startsWith('tool') ? 45000 : 10000), redirect: 'error',
     });
-    if (!response.ok) throw new Error('Roforge indisponível ou operação não autorizada: ' + response.status);
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      throw new Error('Roforge: ' + (detail.error ?? response.status));
+    }
     return response.json();
   };
 }

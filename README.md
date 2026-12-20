@@ -116,3 +116,28 @@ O Google transcreve a fala autorizada. O SDK OpenRouter envia o texto ao roteado
 ter limites. A fala ambiente de pessoas autorizadas também é transcrita. Em
 dúvida, o Gui pergunta “Foi comigo?” e aguarda confirmação. A confirmação não
 executa ferramentas antes de esclarecer a intenção.
+
+## Ferramentas do Roforge no Discord
+
+Vincule a conta em **Perfil → Discord · Gui** e use `/gui conectar`.
+No comando `/roforge ferramentas`, consulte nomes e contratos. Em
+`/roforge executar`, informe a ferramenta e os argumentos JSON, diretamente
+ou em um arquivo de até 100 KB. A conclusão é privada. O autocomplete sugere nomes.
+
+O Gui principal também responde a menções por mensagem privada. Na chamada,
+peça ao Gui para consultar projetos, inspecionar elementos, criar ou editar
+interfaces, testar ou exportar. Alterações exigem um botão de confirmação
+com os argumentos anexados. Se DMs estiverem bloqueadas, use o comando
+`/roforge` para confirmar pelo próprio servidor.
+
+Ferramentas disponíveis incluem motores 2D/3D, catálogo, assets, wishlist,
+comunidade, tarefas, Vault e integração Studio, conforme as permissões e
+serviços ativos no Roforge. O EditorJogo e a Geração3D ainda dependem dos
+motores correspondentes. O Studio ao vivo exige uma sessão conectada.
+Resultados de projetos e seus nomes podem ser enviados aos modelos para
+planejar pedidos. O perfil Roforge explica a delegação e permite revogá-la.
+
+A sessão delegada expira com o access token Supabase. Use **Renovar acesso do
+Gui** no perfil para continuar. Configure `ROFORGE_DISCORD_TOKEN_KEY` somente
+no backend Roforge e aplique também a migração
+`20261219220000_discord_tool_delegation.sql`. O bot não recebe tokens Supabase.

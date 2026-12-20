@@ -9,6 +9,8 @@ import { createHealthServer, listenHealth, readPort } from './health.js';
 import { registerGuildCommands } from './registration.js';
 import { guiPanel, installationUrl, PendingCalls } from './panels.js';
 import { createBridge } from './bridge.js';
+import { parseArguments, resultPayload, prepareTool, findTools, sendConfirmation, readArgumentsAttachment } from './roforge.js';
+import { answerMention } from './text-agent.js';
 import { createPrivacy, parseConsentId, consentRow, consentText, noticeText } from './privacy.js';
 
 const config = readConfig();
@@ -124,6 +126,14 @@ async function reserveSession(guildId, channel, userId, excluded = new Set()) {
     if (guild) void reconcileChannelSafely(guild, channel.id);
     void refreshPanels(guildId);
   }, selected.user.id, bridge);
+  session.context.notifyResult = async (result) => {
+    const user = await primary.users.fetch(session.activeTurn.userId);
+    await user.send(resultPayload(result));
+  };
+  session.context.notifyConfirmation = async (pending, args) => {
+    const user = await primary.users.fetch(session.activeTurn.userId);
+    await sendConfirmation(user, pending, args);
+  };
   session.context.getGuiStatus = () => bots.map((bot, i) => ({
     gui: i + 1, online: bot.isReady(), installed: bot.guilds.cache.has(guildId),
     busy: Boolean(bot.user && sessions.has(sessionKey(guildId, bot.user.id))),
@@ -202,11 +212,12 @@ primary.on('voiceStateUpdate', (before, after) => {
 primary.on('messageCreate', async (message) => {
   if (!message.inGuild() || message.author.bot || !message.mentions.users.has(primary.user.id)) return;
   try {
-    await message.reply({
-      content: 'Gui disponível. Use /gui painel para publicar o painel ou /gui entrar para chamar.',
-      allowedMentions: { repliedUser: false, parse: [] },
-    });
-  } catch { console.error('Falha ao responder menção do Gui principal.'); }
+    await answerMention(message, bridge, config.openRouterKey);
+    await message.reply({ content: 'Resposta enviada por mensagem privada.', allowedMentions: { repliedUser: false, parse: [] } });
+  } catch {
+    await message.reply({ content: 'Não consegui concluir. Conecte sua conta em /perfil e permita mensagens privadas, ou use /roforge.',
+      allowedMentions: { repliedUser: false, parse: [] } }).catch(() => {});
+  }
 });
 
 primary.on('guildCreate', async (guild) => {
@@ -217,6 +228,45 @@ primary.on('guildCreate', async (guild) => {
 });
 
 primary.on('interactionCreate', async (interaction) => {
+  if (interaction.isButton() && /^rf:confirm:[A-Za-z0-9_-]{32}$/.test(interaction.customId)) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const result = await bridge('tool_confirm', { discordId: interaction.user.id, code: interaction.customId.slice(11) });
+      await interaction.editReply(resultPayload(result.result));
+    } catch { await interaction.editReply('Confirmação inválida ou expirada.'); }
+    return;
+  }
+  if (interaction.isAutocomplete() && interaction.commandName === 'roforge') {
+    try {
+      const { tools } = await bridge('tools', { discordId: interaction.user.id });
+      const matches = findTools(tools, interaction.options.getFocused()).slice(0, 25);
+      await interaction.respond(matches.map(t => ({ name: t.name.slice(0, 100), value: t.name })));
+    } catch { await interaction.respond([]).catch(() => {}); }
+    return;
+  }
+  if (interaction.isChatInputCommand() && interaction.commandName === 'roforge') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      if (interaction.options.getSubcommand() === 'ferramentas') {
+        const { tools } = await bridge('tools', { discordId: interaction.user.id });
+        const matches = findTools(tools, interaction.options.getString('busca') ?? '');
+        await interaction.editReply(resultPayload(matches));
+      } else {
+        const attachment = interaction.options.getAttachment('arquivo');
+        const inline = interaction.options.getString('argumentos');
+        if (attachment && inline) throw new Error('Use apenas uma fonte de argumentos.');
+        const args = attachment ? await readArgumentsAttachment(attachment) : parseArguments(inline);
+        const result = await prepareTool(bridge, interaction.user.id, interaction.options.getString('ferramenta', true), args);
+        if (result.confirmationRequired) {
+          const { confirmationRow } = await import('./roforge.js');
+          await interaction.editReply({ content: 'Confirme a operação ' + result.name + ' em até 2 minutos. Confira os argumentos no anexo.', 
+            files: [{ attachment: Buffer.from(JSON.stringify(args, null, 2)), name: 'argumentos.json' }],
+            components: [confirmationRow(result.code)] });
+        } else await interaction.editReply(resultPayload(result.result));
+      }
+    } catch { await interaction.editReply('Operação indisponível. Verifique o JSON e renove o acesso em /perfil no Roforge.'); }
+    return;
+  }
   if (interaction.isButton()) {
     const consent = parseConsentId(interaction.customId);
     if (consent) {

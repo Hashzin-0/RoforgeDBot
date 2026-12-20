@@ -6,7 +6,7 @@ import {
   createAudioResource, StreamType, EndBehaviorType, AudioPlayerStatus,
 } from '@discordjs/voice';
 import { monoToDiscord, parseAudioRate } from './audio.js';
-import { declarations, runTool } from './tools.js';
+import { declarations, runTool, runRoforgeVoiceTool } from './tools.js';
 import { classifyUtterance, classifyText } from './intent.js';
 
 export class VoiceJoinError extends Error {
@@ -63,7 +63,7 @@ export class VoiceSession {
         responseModalities: [Modality.AUDIO],
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.config.voice } } },
         outputAudioTranscription: {},
-        systemInstruction: 'Você é Gui, assistente de voz do Roforge. Outros Guis podem atender outras chamadas. Consulte get_call_context para saber a disponibilidade real antes de afirmá-la. Fale em português brasileiro, brevemente. Responda ao participante cujo pedido foi encaminhado. Considere o destinatário e o contexto. Ignore conversas de terceiros, ordens domésticas e despedidas como "tchau amor" ou "falou Luis". Em caso de dúvida, pergunte apenas "Foi comigo?" e aguarde. Use get_call_context para consultar a chamada. Use draft_panel para salvar rascunhos na conta Roforge vinculada quando solicitado. Se a conta não estiver vinculada, oriente a conexão. As ferramentas não alteram projetos existentes. Em uma despedida dirigida a você, responda brevemente e encerre a conversa com essa pessoa.',
+        systemInstruction: 'Você é Gui, assistente de voz do Roforge. Outros Guis podem atender outras chamadas. Consulte get_call_context para saber a disponibilidade real antes de afirmá-la. Fale em português brasileiro, brevemente. Responda ao participante cujo pedido foi encaminhado. Considere o destinatário e o contexto. Ignore conversas de terceiros, ordens domésticas e despedidas como "tchau amor" ou "falou Luis". Em caso de dúvida, pergunte apenas "Foi comigo?" e aguarde. Use get_call_context para consultar a chamada. Use draft_panel para salvar rascunhos na conta Roforge vinculada quando solicitado. Se a conta não estiver vinculada, oriente a conexão. Consulte roforge_tools para descobrir contratos e roforge_call para executar ferramentas. Alterações exigem confirmação privada no Discord. Resultados pessoais completos são enviados por mensagem privada. Consulte workspace_projects e workspace_project_inspect para planejar edições de projetos vinculados. Informe o usuário quando forem enviados. Em uma despedida dirigida a você, responda brevemente e encerre a conversa com essa pessoa.',
         tools: [{ functionDeclarations: declarations }],
       },
       callbacks: {
@@ -285,7 +285,12 @@ async function awaitToolResponses(session, calls, turn) {
   return Promise.all(calls.map(async call => {
     let response = { error: 'Ferramenta indisponível neste turno.' };
     if (!turn.cancelled && !turn.farewell && !turn.clarification) {
-      response = runTool(call.name, call.args, session.context);
+      if (['roforge_tools', 'roforge_call'].includes(call.name)) {
+        try {
+          response = await runRoforgeVoiceTool(call.name, call.args, { bridge: session.bridge,
+            userId: turn.userId, notify: session.context.notifyConfirmation, notifyResult: session.context.notifyResult });
+        } catch { response = { error: 'Acesso indisponível. Verifique a conexão no perfil Roforge e suas mensagens privadas.' }; }
+      } else response = runTool(call.name, call.args, session.context);
       if (call.name === 'draft_panel' && !response.error) {
         try {
           const saved = await session.bridge('draft', { discordId: turn.userId, title: response.title, elements: response.elements });

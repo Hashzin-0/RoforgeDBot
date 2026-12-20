@@ -17,3 +17,13 @@ export const command = new SlashCommandBuilder()
   .addSubcommand((sub) => sub.setName('painel').setDescription('Publica o painel de chamadas do Gui'));
 
 export const voiceNotice = 'Gui por voz: ao iniciar ou usar /gui participar, sua fala é enviada ao Google Gemini para identificar o destinatário e responder. Conversas ambientes dos participantes autorizados também passam pela classificação. O áudio não é gravado pelo bot. Use /gui sair para interromper sua participação.';
+
+export const roforgeCommand = new SlashCommandBuilder()
+  .setName('roforge').setDescription('Acesse as ferramentas do Roforge')
+  .setContexts(InteractionContextType.Guild)
+  .addSubcommand(sub => sub.setName('ferramentas').setDescription('Lista ferramentas e seus contratos')
+    .addStringOption(o => o.setName('busca').setDescription('Nome ou descrição').setMaxLength(100)))
+  .addSubcommand(sub => sub.setName('executar').setDescription('Executa uma ferramenta com argumentos JSON')
+    .addStringOption(o => o.setName('ferramenta').setDescription('Nome da ferramenta').setRequired(true).setMaxLength(64).setAutocomplete(true))
+    .addStringOption(o => o.setName('argumentos').setDescription('Objeto JSON').setMaxLength(6000))
+    .addAttachmentOption(o => o.setName('arquivo').setDescription('Arquivo JSON de argumentos, até 100 KB')));

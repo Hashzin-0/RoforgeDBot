@@ -1,6 +1,6 @@
 import { Client, Events, REST, Routes } from 'discord.js';
 import { once } from 'node:events';
-import { command } from './commands.js';
+import { command, roforgeCommand } from './commands.js';
 
 // Resolve the application from the token when registering outside the running bot.
 export async function resolveApplicationId(token) {
@@ -20,5 +20,7 @@ export async function resolveApplicationId(token) {
 export async function registerGuildCommands(config, applicationId) {
   const id = applicationId ?? await resolveApplicationId(config.token);
   const rest = new REST({ version: '10' }).setToken(config.token);
-  await rest.post(Routes.applicationGuildCommands(id, config.guildId), { body: command.toJSON() });
+  for (const item of [command, roforgeCommand]) {
+    await rest.post(Routes.applicationGuildCommands(id, config.guildId), { body: item.toJSON() });
+  }
 }
