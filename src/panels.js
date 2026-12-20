@@ -15,10 +15,11 @@ export function guiPanel({ guildId, secondaryId, installed, occupied, total }) {
   const container = new ContainerBuilder()
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## Gui · Chamadas do Roforge'))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      `Guis ocupados neste servidor: **${occupied}/${total}**. Entre em um canal de voz e solicite o Gui. Apenas sua voz será enviada ao Gemini; as respostas serão ouvidas no canal.`
+      `Guis ocupados neste servidor: **${occupied}/${total}**. Entre em um canal de voz e solicite o Gui. Ao entrar ou participar, sua fala será enviada ao Gemini para identificar o destinatário e responder. As respostas serão ouvidas no canal.`
     ));
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('gui:join').setLabel('Entrar na chamada').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('gui:participate').setLabel('Participar').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('gui:leave').setLabel('Sair').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('gui:refresh').setLabel('Atualizar').setStyle(ButtonStyle.Secondary),
   );
