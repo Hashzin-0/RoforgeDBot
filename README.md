@@ -141,3 +141,24 @@ A sessão delegada expira com o access token Supabase. Use **Renovar acesso do
 Gui** no perfil para continuar. Configure `ROFORGE_DISCORD_TOKEN_KEY` somente
 no backend Roforge e aplique também a migração
 `20261219220000_discord_tool_delegation.sql`. O bot não recebe tokens Supabase.
+
+## Planejamento, memória e colaboração
+- Diga “Gui, planeje”. O dono escolhe os participantes presentes naquele momento.
+  Novas entradas no canal não alteram o grupo. Só o dono inclui ou remove pessoas.
+- Quando houver planos concorrentes, o Gui pergunta qual usar. Use
+  `/plano listar`, `ver`, `retomar`, `ideia`, `membros`, `sair` e `fechar`
+  como alternativa à voz. Um plano privado continua na DM do Gui.
+- `/gui memoria` controla a memória pessoal. O perfil Roforge também permite
+  desativá-la e apagá-la, controlar a aprovação de colaboradores e desligar
+  a memória compartilhada de cada projeto.
+- `/roforge colaborar` e a ferramenta de voz permitem compartilhar uma cópia
+  para consulta, convidar, inspecionar, editar e revogar acesso. Convites exigem
+  aceite do destinatário. Edições exigem confirmação do autor; a aprovação
+  automática pelo dono vem ativada por padrão. Quando desativada, o dono recebe a solicitação.
+- `/roforge acompanhar` envia uma DM quando uma tarefa acompanhada termina.
+  A consulta exige uma sessão Roforge válida; renove o acesso e reassine o
+  acompanhamento se ela expirar.
+
+Aplique `20261220010000_discord_planning_collaboration.sql` no Supabase antes
+de ativar esta versão. Registre novamente os comandos. O aviso de voz foi
+atualizado e exige novo consentimento para a memória pessoal.

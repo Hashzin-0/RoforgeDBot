@@ -17,6 +17,7 @@ test('fala ambiente é ignorada e ambiguidade pede confirmação',async()=>{
   const labels=['ambient','ambiguous'];
   session.classify=async()=>({intent:labels.shift(),transcript:'Gui, tchau'});
   let asked=0, tools=0;
+  session.openLive=async()=>{};
   session.live={sendClientContent:()=>asked++,sendRealtimeInput:()=>tools++,close:()=>{}};
   session.queue=[{userId:'a',pcm:Buffer.alloc(640)},{userId:'a',pcm:Buffer.alloc(640)}];
   await session.processQueue();

@@ -5,7 +5,7 @@ export function createBridge(config, fetchImpl = fetch) {
   return async (action, data = {}) => {
     const response = await fetchImpl(url, {
       method: 'POST', headers: { Authorization: 'Bearer ' + config.bridgeSecret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, ...data }), signal: AbortSignal.timeout(action.startsWith('tool') ? 45000 : 10000), redirect: 'error',
+      body: JSON.stringify({ action, ...data }), signal: AbortSignal.timeout(action.startsWith('tool') || action==='collaboration' || action==='watch' ? 45000 : 10000), redirect: 'error',
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => ({}));

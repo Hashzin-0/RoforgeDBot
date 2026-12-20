@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits, ChannelType, PermissionFlagsBits, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { Client, Partials, GatewayIntentBits, ChannelType, PermissionFlagsBits, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { readConfig } from './config.js';
 import { voiceNotice } from './commands.js';
 import { VoiceSession, VoiceJoinError } from './session.js';
@@ -10,20 +10,25 @@ import { registerGuildCommands } from './registration.js';
 import { guiPanel, installationUrl, PendingCalls } from './panels.js';
 import { createBridge } from './bridge.js';
 import { parseArguments, resultPayload, prepareTool, findTools, sendConfirmation, readArgumentsAttachment } from './roforge.js';
+import { PlanningController, summarizePlan } from './planning.js';
+import { collaborate, handleCollabButton } from './collaboration.js';
 import { answerMention } from './text-agent.js';
 import { createPrivacy, parseConsentId, consentRow, consentText, noticeText } from './privacy.js';
 
 const config = readConfig();
 const tokens = [config.token, config.token2].filter(Boolean);
 const bots = tokens.map((_, index) => new Client({
+  partials:[Partials.Channel],
   intents: [
     GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates,
-    ...(index === 0 ? [GatewayIntentBits.GuildMessages] : []),
+    ...(index === 0 ? [GatewayIntentBits.GuildMessages,GatewayIntentBits.DirectMessages] : []),
   ],
 }));
 const primary = bots[0];
 const sessions = new Map();
 const bridge = createBridge(config);
+const sendPrivate=async(id,payload)=>(await primary.users.fetch(id)).send(payload);
+const planning=new PlanningController(bridge,config.openRouterKey,sendPrivate);
 const privacy = createPrivacy(bridge, primary, sessions);
 const reconcileSafely = async (guild, userId) => {
   try { await privacy.reconcile(guild, userId); }
@@ -126,6 +131,9 @@ async function reserveSession(guildId, channel, userId, excluded = new Set()) {
     if (guild) void reconcileChannelSafely(guild, channel.id);
     void refreshPanels(guildId);
   }, selected.user.id, bridge);
+  session.planning=planning;
+  session.context.getMembers=()=>[...channel.members.values()].filter(m=>!m.user.bot).map(m=>({id:m.id,name:m.displayName}));
+  session.context.collaborate=(user,op,args)=>collaborate(bridge,user,op,args,sendPrivate);
   session.context.notifyResult = async (result) => {
     const user = await primary.users.fetch(session.activeTurn.userId);
     await user.send(resultPayload(result));
@@ -210,8 +218,35 @@ primary.on('voiceStateUpdate', (before, after) => {
 // Only the primary receives message events. The voice worker has no
 // message/interaction handlers and never sends text messages.
 primary.on('messageCreate', async (message) => {
+  if(!message.inGuild()&&!message.author.bot){
+    const current=planning.dmPlans.get(message.author.id);
+    if(current){
+      try{
+        if(message.content.trim().toLowerCase()==='sair'){planning.dmPlans.delete(message.author.id);return;}
+        if(message.content.trim().toLowerCase()==='resumir'){
+          const {plan}=await planning.call({op:'get',user:message.author.id,guild:current.guildId,id:current.planId});
+          const summary=await summarizePlan(plan,config.openRouterKey);
+          await planning.call({op:'summary',user:message.author.id,guild:current.guildId,id:current.planId,revision:plan.revision,summary});
+          await message.reply(summary.slice(0,1900));return;
+        }
+        const {plan}=await planning.call({op:'contribute',user:message.author.id,guild:current.guildId,id:current.planId,text:message.content.slice(0,2000)});
+        if(plan.entries.length%3===0)void planning.refreshSummary(message.author.id,current.guildId,plan).catch(()=>{});
+        await message.reply('Ideia adicionada ao seu planejamento privado.');
+      }catch{await message.reply('Não foi possível adicionar a ideia.').catch(()=>{});}
+    }
+    return;
+  }
   if (!message.inGuild() || message.author.bot || !message.mentions.users.has(primary.user.id)) return;
   try {
+    const channel=message.member?.voice?.channel;
+    const members=channel?[...channel.members.values()]:[message.member,...message.mentions.members?.values()??[]].filter(Boolean);
+    const planned=await planning.handle({userId:message.author.id,guildId:message.guildId,text:message.content,
+      addressed:true,candidates:members.filter(m=>!m.user.bot).map(m=>({id:m.id,name:m.displayName,username:m.user.username}))});
+    if(planned?.handled){
+      if(planned.say)await message.author.send(planned.say);
+      await message.reply({content:'Planejamento atualizado em mensagem privada.',allowedMentions:{repliedUser:false,parse:[]}});
+      return;
+    }
     await answerMention(message, bridge, config.openRouterKey);
     await message.reply({ content: 'Resposta enviada por mensagem privada.', allowedMentions: { repliedUser: false, parse: [] } });
   } catch {
@@ -228,6 +263,40 @@ primary.on('guildCreate', async (guild) => {
 });
 
 primary.on('interactionCreate', async (interaction) => {
+  if(interaction.isButton()&&await handleCollabButton(interaction,bridge))return;
+  if(interaction.isChatInputCommand()&&interaction.commandName==='plano'){
+    await interaction.deferReply({flags:MessageFlags.Ephemeral});
+    try{
+      const user=interaction.user.id,guild=interaction.guildId,sub=interaction.options.getSubcommand();
+      const id=interaction.options.getString('id');
+      if(sub==='listar'){const r=await planning.call({op:'list',user,guild});return await interaction.editReply(resultPayload(r));}
+      if(!/^[0-9a-f-]{36}$/i.test(id??''))throw new Error();
+      let r;
+      if(sub==='ver')r=await planning.call({op:'get',user,guild,id});
+      if(sub==='resumir'){
+        const {plan}=await planning.call({op:'get',user,guild,id});
+        const summary=await summarizePlan(plan,config.openRouterKey);
+        await planning.call({op:'summary',user,guild,id,revision:plan.revision,summary});
+        r={summary};
+      }
+      if(sub==='sair')r=await planning.call({op:'leave',user,guild,id});
+      if(sub==='fechar')r=await planning.call({op:'close',user,guild,id});
+      if(sub==='ideia')r=await planning.call({op:'contribute',user,guild,id,text:interaction.options.getString('texto',true)});
+      if(sub==='membros'){
+        const target=interaction.options.getUser('usuario',true).id,action=interaction.options.getString('acao',true);
+        if(action==='add'){const member=await interaction.guild.members.fetch(target);if(member.user.bot)throw new Error();}
+        r=await planning.call({op:'members',user,guild,id,add:action==='add'?[target]:[],remove:action==='remove'?[target]:[]});
+      }
+      if(sub==='retomar'){
+        r=await planning.call({op:'get',user,guild,id});
+        const key=guild+':'+user;
+        planning.selected.set(key,id);planning.active.add(id);
+        if(r.plan.private_chat){planning.dmPlans.set(user,{guildId:guild,planId:id});await sendPrivate(user,'Plano privado retomado. Envie suas ideias nesta DM.');}
+      }
+      return await interaction.editReply(resultPayload(r??{ok:true}));
+    }catch{await interaction.editReply('Plano indisponível ou operação sem permissão.');}
+    return;
+  }
   if (interaction.isButton() && /^rf:confirm:[A-Za-z0-9_-]{32}$/.test(interaction.customId)) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
@@ -247,6 +316,17 @@ primary.on('interactionCreate', async (interaction) => {
   if (interaction.isChatInputCommand() && interaction.commandName === 'roforge') {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
+      if(interaction.options.getSubcommand()==='acompanhar'){
+        const op=interaction.options.getString('acao',true),task=interaction.options.getString('tarefa');
+        const result=await bridge('watch',{data:{op,user:interaction.user.id,...(task?{task}:{})}});
+        return await interaction.editReply(resultPayload(result));
+      }
+      if(interaction.options.getSubcommand()==='colaborar'){
+        const action=interaction.options.getString('acao',true),args=parseArguments(interaction.options.getString('argumentos'));
+        if(args.target)await interaction.guild.members.fetch(args.target);
+        const result=await collaborate(bridge,interaction.user.id,action,args,sendPrivate);
+        return await interaction.editReply(resultPayload(result));
+      }
       if (interaction.options.getSubcommand() === 'ferramentas') {
         const { tools } = await bridge('tools', { discordId: interaction.user.id });
         const matches = findTools(tools, interaction.options.getString('busca') ?? '');
@@ -296,6 +376,11 @@ primary.on('interactionCreate', async (interaction) => {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       await bridge('claim', { discordId: interaction.user.id, code: interaction.options.getString('codigo', true) });
       return await interaction.editReply('Conta Discord vinculada ao Roforge.');
+    }
+    if(sub==='memoria'){
+      const action=interaction.options.getString('acao',true);
+      await bridge('planning',{data:{op:'memory_set',user:interaction.user.id,...(action==='clear'?{clear:true}:{enabled:action==='on'})}});
+      return await reply(action==='on'?'Memória pessoal ativada.':'Memória pessoal apagada.');
     }
     if (sub === 'privacidade') {
       const action = interaction.options.getString('acao', true);
@@ -422,3 +507,30 @@ try {
   shutdown();
   process.exitCode = 1;
 }
+
+// Poll only explicitly subscribed tasks. Leases are recorded in the backend.
+let watching=false;
+async function pollWatches(){
+ if(watching||!primary.isReady())return;
+ watching=true;
+ try{
+  const {watches}=await bridge('watch',{data:{op:'due'}});
+  await Promise.all(watches.map(async({discord_id:user,task_id:task})=>{
+   try{
+    const r=await bridge('tool_prepare',{discordId:user,name:'get_task_status',args:{task_ids:[task]}});
+    const data=JSON.parse(r.result.content[0].text),status=data.tasks?.[0]?.status;
+    if(!['completed','failed','cancelled'].includes(status))return;
+    await sendPrivate(user,'A tarefa '+task+' terminou com status '+status+'.');
+    await bridge('watch',{data:{op:'finish',user,task}});
+   }catch(error){
+    if(String(error.message).includes('RENEW_ACCESS_IN_ROFORGE_PROFILE')){
+     try{await sendPrivate(user,'Acompanhamento interrompido. Renove o acesso no perfil Roforge e use /roforge acompanhar novamente.');
+      await bridge('watch',{data:{op:'finish',user,task}});}catch{}
+    }
+   }
+  }));
+ }catch{console.warn('Não foi possível consultar acompanhamentos.');}
+ finally{watching=false;}
+}
+const watchTimer=setInterval(()=>void pollWatches(),60000);
+watchTimer.unref();

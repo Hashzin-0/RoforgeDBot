@@ -62,5 +62,5 @@ test('ferramentas de demonstração isoladas por sessão', () => {
 });
 
 test('comandos de teste são válidos', () => {
-  assert.deepEqual(command.toJSON().options.map((option) => option.name), ['entrar', 'conectar', 'privacidade', 'participar', 'sair', 'status', 'painel']);
+  assert.deepEqual(command.toJSON().options.map((option) => option.name), ['entrar', 'conectar', 'privacidade', 'participar', 'sair', 'memoria', 'status', 'painel']);
 });
