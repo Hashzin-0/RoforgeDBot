@@ -8,6 +8,8 @@ import { availableBot, sessionKey } from './pool.js';
 import { createHealthServer, listenHealth, readPort } from './health.js';
 import { registerGuildCommands } from './registration.js';
 import { guiPanel, installationUrl, PendingCalls } from './panels.js';
+import { createBridge } from './bridge.js';
+import { createPrivacy, parseConsentId, consentRow, consentText, noticeText } from './privacy.js';
 
 const config = readConfig();
 const tokens = [config.token, config.token2].filter(Boolean);
@@ -19,6 +21,22 @@ const bots = tokens.map((_, index) => new Client({
 }));
 const primary = bots[0];
 const sessions = new Map();
+const bridge = createBridge(config);
+const privacy = createPrivacy(bridge, primary, sessions);
+const reconcileSafely = async (guild, userId) => {
+  try { await privacy.reconcile(guild, userId); }
+  catch {
+    console.error('Falha ao aplicar privacidade de voz; encerrando chamadas afetadas.');
+    for (const session of [...sessions.values()]) if (session.channel.guild.id === guild.id) session.close();
+  }
+};
+const reconcileChannelSafely = async (guild, channelId) => {
+  try { await privacy.reconcileChannel(guild, channelId); }
+  catch {
+    console.error('Falha ao aplicar privacidade do canal.');
+    for (const session of [...sessions.values()]) if (session.channel.guild.id === guild.id && session.channel.id === channelId) session.close();
+  }
+};
 const health = createHealthServer(() => bots.every((bot) => bot.isReady()));
 await listenHealth(health, readPort());
 console.log('Servidor HTTP de saúde iniciado.');
@@ -27,11 +45,19 @@ for (const bot of bots) {
   bot.once('clientReady', () => console.log('Gui conectado como ' + bot.user.tag + ' | application ID: ' + bot.application.id));
   bot.on('error', () => console.error('Erro no cliente Discord.'));
   bot.on('voiceStateUpdate', (before, after) => {
+    const primaryGuild = primary.guilds.cache.get(after.guild.id);
+    if (bot === primary && primaryGuild && before.channelId !== after.channelId) {
+      void reconcileSafely(primaryGuild, after.id);
+      if (after.channelId && bots.some(b => b.user?.id === after.id)) void reconcileChannelSafely(primaryGuild, after.channelId);
+    }
     for (const session of [...sessions.values()]) {
       if (session.channel.guild.id !== after.guild.id) continue;
       if (before.channelId !== session.channel.id || after.channelId === session.channel.id) continue;
       if (after.id === session.group) session.close();
-      else if (session.participants.has(after.id)) session.removeParticipant(after.id);
+      else {
+        if (session.participants.has(after.id)) session.removeParticipant(after.id);
+        session.optedOut.delete(after.id);
+      }
     }
   });
 }
@@ -94,8 +120,10 @@ async function reserveSession(guildId, channel, userId, excluded = new Set()) {
   const key = sessionKey(guildId, selected.user.id);
   const session = new VoiceSession(config, candidates.get(selected), userId, (closed) => {
     if (sessions.get(key) === closed) sessions.delete(key);
+    const guild = primary.guilds.cache.get(guildId);
+    if (guild) void reconcileChannelSafely(guild, channel.id);
     void refreshPanels(guildId);
-  }, selected.user.id);
+  }, selected.user.id, bridge);
   session.context.getGuiStatus = () => bots.map((bot, i) => ({
     gui: i + 1, online: bot.isReady(), installed: bot.guilds.cache.has(guildId),
     busy: Boolean(bot.user && sessions.has(sessionKey(guildId, bot.user.id))),
@@ -109,6 +137,9 @@ async function startReserved(session, announce) {
   try {
     await announce();
     await session.start();
+    const guild = primary.guilds.cache.get(session.channel.guild.id);
+    if (guild) await reconcileChannelSafely(guild, session.channel.id);
+    if (session.closed) return 'failed';
     void refreshPanels(session.channel.guild.id);
     return 'ok';
   } catch (error) {
@@ -178,7 +209,28 @@ primary.on('messageCreate', async (message) => {
   } catch { console.error('Falha ao responder menção do Gui principal.'); }
 });
 
+primary.on('guildCreate', async (guild) => {
+  try {
+    const owner = await guild.fetchOwner();
+    await owner.send('O Gui do Roforge foi instalado. Configure /gui privacidade ativar e publique este aviso no quadro de avisos do servidor: ' + noticeText);
+  } catch { console.warn('Não foi possível avisar o dono do servidor ' + guild.id + '.'); }
+});
+
 primary.on('interactionCreate', async (interaction) => {
+  if (interaction.isButton()) {
+    const consent = parseConsentId(interaction.customId);
+    if (consent) {
+      if (interaction.user.id !== consent.userId) return;
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      try {
+        await bridge('consent', { guildId: consent.guildId, discordId: interaction.user.id, accepted: consent.accepted });
+        const guild = primary.guilds.cache.get(consent.guildId);
+        if (guild) await reconcileSafely(guild, interaction.user.id);
+        await interaction.editReply(consent.accepted ? 'Consentimento registrado neste servidor.' : 'Você recusou o processamento. Saia do canal do Gui para recuperar o áudio.');
+      } catch { await interaction.editReply('Não foi possível registrar sua escolha. Tente novamente.'); }
+      return;
+    }
+  }
   if (!interaction.inGuild()) return;
   const isCommand = interaction.isChatInputCommand() && interaction.commandName === 'gui';
   const isPanel = interaction.isButton() && ['gui:join', 'gui:participate', 'gui:leave', 'gui:refresh'].includes(interaction.customId);
@@ -190,6 +242,27 @@ primary.on('interactionCreate', async (interaction) => {
     ? interaction.editReply({ content })
     : interaction.reply({ content, flags: MessageFlags.Ephemeral });
   try {
+    if (sub === 'conectar') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      await bridge('claim', { discordId: interaction.user.id, code: interaction.options.getString('codigo', true) });
+      return await interaction.editReply('Conta Discord vinculada ao Roforge.');
+    }
+    if (sub === 'privacidade') {
+      const action = interaction.options.getString('acao', true);
+      if (action === 'revogar') {
+        await bridge('consent', { guildId, discordId: interaction.user.id, accepted: false });
+        await reconcileSafely(interaction.guild, interaction.user.id);
+        return await reply('Consentimento revogado neste servidor.');
+      }
+      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return await reply('Você precisa de Gerenciar Servidor.');
+      await bridge('policy', { guildId, enabled: action === 'ativar' });
+      if (action === 'desativar') {
+        for (const session of guildSessions(guildId)) session.close();
+        return await reply('Gui desativado neste servidor.');
+      }
+      await interaction.reply({ content: noticeText + ' Publique e fixe este aviso no quadro de avisos.', allowedMentions: { parse: [] } });
+      return;
+    }
     if (sub === 'painel') {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return await reply('Você precisa de Gerenciar Servidor para publicar o painel.');
       await interaction.reply(panelData(guildId));
@@ -222,6 +295,18 @@ primary.on('interactionCreate', async (interaction) => {
     const member = await interaction.guild.members.fetch(interaction.user.id);
     const channel = member.voice.channel;
     if (!channel || channel.type !== ChannelType.GuildVoice) return await reply('Entre em um canal de voz primeiro.');
+    const privacyState = await bridge('status', { guildId, discordId: interaction.user.id });
+    if (!privacyState.enabled) return await reply('Um administrador precisa ativar /gui privacidade ativar neste servidor.');
+    const primaryChannel = interaction.guild.channels.cache.get(channel.id);
+    const permissions = primaryChannel?.permissionsFor(interaction.guild.members.me);
+    if (!permissions?.has([PermissionFlagsBits.MuteMembers, PermissionFlagsBits.DeafenMembers])) {
+      return await reply('O Gui principal precisa de Mute Members e Deafen Members neste canal para aplicar a política de consentimento.');
+    }
+    if (!privacyState.consented) {
+      await privacy.notify(interaction.user, guildId);
+      await reply('Sua confirmação é necessária antes de entrar.');
+      return await interaction.followUp({content:consentText,components:[consentRow(guildId,interaction.user.id)],flags:MessageFlags.Ephemeral});
+    }
     const existing = guildSessions(guildId).find((session) => session.channel.id === channel.id);
     if (existing) {
       if (existing.participants.has(interaction.user.id)) return await reply('Você já participa desta chamada.');
@@ -229,7 +314,7 @@ primary.on('interactionCreate', async (interaction) => {
       if (existing.closed || interaction.guild.voiceStates.cache.get(interaction.user.id)?.channelId !== channel.id) {
         return await interaction.followUp({ content: 'A chamada mudou. Tente novamente.', flags: MessageFlags.Ephemeral });
       }
-      existing.addParticipant(interaction.user.id);
+      existing.addParticipant(interaction.user.id, true);
       return await interaction.followUp({ content: 'Participação ativada. Chame o Gui quando quiser falar com ele.', flags: MessageFlags.Ephemeral });
     }
     if (sub === 'participar') return await reply('Não há Gui neste canal. Use /gui entrar para iniciar.');
@@ -250,7 +335,7 @@ primary.on('interactionCreate', async (interaction) => {
     await interaction.followUp({ content: success ? 'Gui conectado. Fale comigo no canal.' : 'Não foi possível iniciar a chamada. Consulte os logs.', flags: MessageFlags.Ephemeral });
   } catch {
     console.error('Falha ao processar comando.');
-    if (!interaction.replied || interaction.deferred) await reply('Não foi possível processar o comando.').catch(() => {});
+    if (!interaction.replied || interaction.deferred) await reply('Não foi possível processar o comando. Confira a conexão com Roforge.').catch(() => {});
   }
 });
 
@@ -270,6 +355,13 @@ try {
   }));
   if (bots.length === 2 && bots[0].application.id === bots[1].application.id) {
     throw new Error('As duas identidades Discord devem ser diferentes.');
+  }
+  await bridge('ping');
+  for (const guild of primary.guilds.cache.values()) {
+    try {
+      const { discordIds } = await bridge('holds', { guildId: guild.id });
+      for (const userId of discordIds) await reconcileSafely(guild, userId);
+    } catch { console.warn('Não foi possível restaurar restrições do servidor ' + guild.id); }
   }
   if (process.env.REGISTER_COMMANDS === 'true') {
     await registerGuildCommands(readConfig(process.env, 'register'), primary.application.id);

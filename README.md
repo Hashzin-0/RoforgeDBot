@@ -14,9 +14,9 @@ Se o principal estiver ocupado e o segundo bot ainda não estiver instalado, a s
 
 O Discord exige autorização humana para instalar o bot no servidor. Os botões não concedem permissões por conta própria. O link abre diretamente o fluxo do Discord, sem exigir uma página intermediária no Roforge. Para instalação por administradores de outros servidores, habilite a instalação por terceiros do segundo aplicativo no Developer Portal, quando aplicável.
 
-O solicitante autoriza o envio da própria voz ao iniciar. Outros participantes usam `/gui participar` ou o botão Participar. A fala dos demais não é recebida pelo bot. O áudio dos participantes autorizados é enviado ao Google para classificar o destinatário, incluindo conversas ambientes dessas pessoas. Só falas classificadas como dirigidas ao Gui seguem ao Live. Falas ambíguas e conversas de terceiros são ignoradas. Uma despedida dirigida ao Gui encerra a participação após a resposta. Quando ninguém permanece, a sessão fecha. As respostas são audíveis no canal.
+O consentimento é confirmado por usuário e servidor. Só o áudio de participantes autorizados é processado. O Google transcreve a fala e o OpenRouter classifica o texto. Conversas de terceiros são ignoradas e falas ambíguas geram a pergunta “Foi comigo?”. Só falas dirigidas ao Gui seguem ao Live. Uma despedida dirigida ao Gui encerra a participação após a resposta. Quando ninguém permanece, a sessão fecha. As respostas são audíveis no canal.
 
-A classificação usa `GEMINI_INTENT_MODEL` (padrão `gemini-2.5-flash`) com uma solicitação por trecho de fala. Isso consome cota e pode gerar custo adicional. O contexto recente fica apenas em memória durante a sessão. O reconhecimento pode errar e a classificação falha em silêncio quando a API está indisponível. As ferramentas atuais consultam a chamada e criam rascunhos temporários de painéis. Elas ainda não modificam projetos reais do Roforge.
+A transcrição usa `GEMINI_TRANSCRIPTION_MODEL` (padrão `gemini-2.5-flash`) e a classificação usa `openrouter/free`. Cada trecho consome cota das APIs e pode gerar custo adicional. O contexto recente fica apenas em memória durante a sessão. O reconhecimento pode errar e a classificação falha em silêncio quando a API está indisponível. As ferramentas atuais consultam a chamada e criam rascunhos temporários de painéis. Elas ainda não modificam projetos reais do Roforge.
 
 ## Configuração
 
@@ -86,3 +86,33 @@ O processo exige hospedagem persistente. O recebimento de áudio depende de `@di
 - [Function calling no Live](https://aistudio.google.com/docs/live-api/tools)
 - [Cotas Gemini](https://aistudio.google.com/docs/rate-limits#gemini-4-live)
 - [Discord Voice](https://docs.discord.com/developers/topics/voice-connections)
+
+## Conexão com o Roforge e privacidade
+
+Configure primeiro o backend Roforge e aplique a migração
+`20261219210000_discord_voice_bridge.sql` no Supabase. No Roforge, configure
+`OPENROUTER_API_KEY`, `GEMINI_API_KEY`, a chave administrativa Supabase e
+`ROFORGE_BOT_SHARED_SECRET` com um segredo aleatório de pelo menos 32 caracteres.
+No Render do bot, configure `OPENROUTER_API_KEY`, `ROFORGE_BOT_API_URL` com a origem
+HTTPS do Roforge e o mesmo `ROFORGE_BOT_SHARED_SECRET`. Preserve os tokens Discord
+e a chave Gemini. As chaves nunca devem ir para o navegador.
+
+1. Registre os comandos com `REGISTER_COMMANDS=true` e reinicie.
+2. O administrador usa `/gui privacidade` e escolhe **Ativar no servidor**.
+   O bot principal precisa de **Mute Members** e **Deafen Members** no canal,
+   além das permissões normais de voz. A hierarquia do Discord também se aplica.
+3. Publique o aviso retornado no quadro de avisos. Usuários sem consentimento
+   recebem uma DM com opções. Se a DM estiver bloqueada, `/gui participar` ou
+   `/gui entrar` oferece confirmação privada no servidor.
+4. O consentimento é salvo por usuário e servidor. A opção de revogação fica em
+   `/gui privacidade`. Restrições anteriores são preservadas. Se o bot não puder
+   aplicar a política, a chamada é encerrada. O bot restaura apenas os bloqueios
+   que registrou, inclusive ao voltar à voz após reinício.
+5. Para salvar rascunhos, gere um código em **Perfil → Discord · Gui** e use
+   `/gui conectar` com o código. Os rascunhos aparecem no perfil Roforge.
+
+O Google transcreve a fala autorizada. O SDK OpenRouter envia o texto ao roteador
+`openrouter/free` para classificar contexto. O modelo gratuito pode variar e
+ter limites. A fala ambiente de pessoas autorizadas também é transcrita. Em
+dúvida, o Gui pergunta “Foi comigo?” e aguarda confirmação. A confirmação não
+executa ferramentas antes de esclarecer a intenção.

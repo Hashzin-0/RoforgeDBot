@@ -7,7 +7,7 @@ export const declarations = [
   },
   {
     name: 'draft_panel',
-    description: 'Cria um rascunho textual temporário de um painel para demonstração. Não modifica projetos no Roforge.',
+    description: 'Salva um rascunho textual na conta Roforge vinculada. Não modifica projetos existentes.',
     parameters: {
       type: Type.OBJECT,
       properties: {

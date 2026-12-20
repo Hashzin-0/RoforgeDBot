@@ -1,3 +1,4 @@
+import { testEnv } from './test-env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -10,9 +11,9 @@ import { runTool } from '../src/tools.js';
 import { command } from '../src/commands.js';
 
 test('modelo atual e configuração validada', () => {
-  assert.equal(readConfig({ DISCORD_TOKEN: 'test', GEMINI_API_KEY: 'test' }).model, 'gemini-4-live');
-  assert.throws(() => readConfig({}), /Variáveis ausentes/);
-  assert.throws(() => readConfig({ DISCORD_TOKEN: 't', GEMINI_API_KEY: 'k', SESSION_SECONDS: '0' }), /SESSION_SECONDS/);
+  assert.equal(readConfig({ ...testEnv, DISCORD_TOKEN: 'test', GEMINI_API_KEY: 'test' }).model, 'gemini-4-live');
+  assert.throws(() => readConfig({ ...testEnv,}), /Variáveis ausentes/);
+  assert.throws(() => readConfig({ ...testEnv, DISCORD_TOKEN: 't', GEMINI_API_KEY: 'k', SESSION_SECONDS: '0' }), /SESSION_SECONDS/);
 });
 
 test('converte mono 24 kHz em estéreo 48 kHz', () => {
@@ -61,5 +62,5 @@ test('ferramentas de demonstração isoladas por sessão', () => {
 });
 
 test('comandos de teste são válidos', () => {
-  assert.deepEqual(command.toJSON().options.map((option) => option.name), ['entrar', 'participar', 'sair', 'status', 'painel']);
+  assert.deepEqual(command.toJSON().options.map((option) => option.name), ['entrar', 'conectar', 'privacidade', 'participar', 'sair', 'status', 'painel']);
 });

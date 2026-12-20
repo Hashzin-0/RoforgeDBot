@@ -7,7 +7,7 @@ import {
 } from '@discordjs/voice';
 import { monoToDiscord, parseAudioRate } from './audio.js';
 import { declarations, runTool } from './tools.js';
-import { classifyUtterance } from './intent.js';
+import { classifyUtterance, classifyText } from './intent.js';
 
 export class VoiceJoinError extends Error {
   constructor(cause) { super('Falha na conexão de voz Discord.', { cause }); }
@@ -15,18 +15,23 @@ export class VoiceJoinError extends Error {
 
 // Each bot identity can hold one voice connection per guild.
 export class VoiceSession {
-  constructor(config, channel, ownerId, onClose, group = 'default') {
+  constructor(config, channel, ownerId, onClose, group = 'default', bridge) {
     this.config = config;
     this.channel = channel;
     this.ownerId = ownerId;
     this.onClose = onClose;
     this.group = group;
+    this.bridge = bridge;
+    this.classify = classifyUtterance;
+    this.classifyText = classifyText;
     this.context = { channelName: channel.name };
     this.closed = false;
     this.participants = new Set([ownerId]);
+    this.optedOut = new Set();
     this.inputs = new Map();
     this.queue = [];
     this.history = new Map();
+    this.clarifications = new Map();
     this.processing = false;
     this.player = createAudioPlayer();
     this.player.on('error', () => console.error('Falha na reprodução de voz.'));
@@ -58,7 +63,7 @@ export class VoiceSession {
         responseModalities: [Modality.AUDIO],
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.config.voice } } },
         outputAudioTranscription: {},
-        systemInstruction: 'Você é Gui, assistente de voz do Roforge. Outros Guis podem atender outras chamadas. Consulte get_call_context para saber a disponibilidade real antes de afirmá-la. Fale em português brasileiro, brevemente. Responda ao participante cujo pedido foi encaminhado. Considere o destinatário e o contexto. Ignore conversas de terceiros, ordens domésticas e despedidas como "tchau amor" ou "falou Luis". Em caso de dúvida, pergunte apenas "Foi comigo?" e aguarde. Use get_call_context para consultar a chamada. Use draft_panel para criar rascunhos temporários quando solicitado. As ferramentas atuais não alteram projetos reais. Em uma despedida dirigida a você, responda brevemente e encerre a conversa com essa pessoa.',
+        systemInstruction: 'Você é Gui, assistente de voz do Roforge. Outros Guis podem atender outras chamadas. Consulte get_call_context para saber a disponibilidade real antes de afirmá-la. Fale em português brasileiro, brevemente. Responda ao participante cujo pedido foi encaminhado. Considere o destinatário e o contexto. Ignore conversas de terceiros, ordens domésticas e despedidas como "tchau amor" ou "falou Luis". Em caso de dúvida, pergunte apenas "Foi comigo?" e aguarde. Use get_call_context para consultar a chamada. Use draft_panel para salvar rascunhos na conta Roforge vinculada quando solicitado. Se a conta não estiver vinculada, oriente a conexão. As ferramentas não alteram projetos existentes. Em uma despedida dirigida a você, responda brevemente e encerre a conversa com essa pessoa.',
         tools: [{ functionDeclarations: declarations }],
       },
       callbacks: {
@@ -86,14 +91,17 @@ export class VoiceSession {
     }
   }
 
-  addParticipant(userId) {
-    if (!this.closed) this.participants.add(userId);
+  addParticipant(userId, explicit = false) {
+    if (explicit) this.optedOut.delete(userId);
+    if (!this.closed && !this.optedOut.has(userId)) this.participants.add(userId);
   }
 
   removeParticipant(userId) {
+    this.optedOut.add(userId);
     if (!this.participants.delete(userId)) return;
     this.inputs.get(userId)?.destroy();
     this.history.delete(userId);
+    this.clarifications.delete(userId);
     this.queue = this.queue.filter((item) => item.userId !== userId);
     if (this.activeTurn?.userId === userId) {
       this.activeTurn.cancelled = true;
@@ -149,18 +157,42 @@ export class VoiceSession {
         const { userId, pcm } = this.queue.shift();
         if (!this.participants.has(userId)) continue;
         const prior = this.history.get(userId);
-        let result;
+        const pending = this.clarifications.get(userId);
+        const clarification = pending && Date.now() - pending.time < 20000 ? pending : null;
+        if (pending && !clarification) this.clarifications.delete(userId);
+        let result, forwarded = pcm;
         try {
-          result = await classifyUtterance(this.ai, this.config.intentModel, pcm,
-            prior && Date.now() - prior.time < 45000 ? { request: prior.request, reply: prior.reply } : null);
+          result = await this.classify(this.ai, this.config.intentModel, pcm,
+            clarification ? { clarification: clarification.transcript } :
+              prior && Date.now() - prior.time < 45000 ? { request: prior.request, reply: prior.reply } : null,
+            this.config.openRouterKey);
+          if (result?.intent === 'confirm' && clarification) {
+            result = { intent: await this.classifyText(clarification.transcript, { confirmed: true }, this.config.openRouterKey), transcript: clarification.transcript };
+            forwarded = clarification.pcm;
+            this.clarifications.delete(userId);
+          } else if (result?.intent === 'decline') {
+            this.clarifications.delete(userId);
+            continue;
+          }
         } catch { console.warn('Falha na classificação de intenção; fala ignorada.'); continue; }
-        if (this.closed || !this.participants.has(userId) || !result ||
-            !['addressed', 'farewell'].includes(result.intent)) continue;
-        this.activeTurn = { userId, farewell: result.intent === 'farewell', reply: '', complete: false };
-        this.history.set(userId, { request: result.transcript, reply: '', time: Date.now() });
+        if (this.closed || !this.participants.has(userId) || !result) continue;
+        if (result.intent === 'ambiguous') {
+          this.clarifications.set(userId, { transcript: result.transcript, pcm, time: Date.now() });
+          this.activeTurn = { userId, clarification: true, reply: '', complete: false };
+          try {
+            this.live.sendClientContent({ turns: [{ role: 'user', parts: [{ text: 'Peça somente a confirmação dizendo: Foi comigo?' }] }], turnComplete: true });
+          } catch { this.close(); }
+        } else {
+          if (!['addressed', 'farewell'].includes(result.intent)) continue;
+          this.clarifications.delete(userId);
+          this.activeTurn = { userId, farewell: result.intent === 'farewell', reply: '', complete: false };
+          this.history.set(userId, { request: result.transcript, reply: '', time: Date.now() });
+          try {
+            this.live.sendRealtimeInput({ audio: { data: forwarded.toString('base64'), mimeType: 'audio/pcm;rate=16000' } });
+            this.live.sendRealtimeInput({ audioStreamEnd: true });
+          } catch { this.close(); }
+        }
         try {
-          this.live.sendRealtimeInput({ audio: { data: pcm.toString('base64'), mimeType: 'audio/pcm;rate=16000' } });
-          this.live.sendRealtimeInput({ audioStreamEnd: true });
           this.turnTimer = setTimeout(() => this.close(), 45000);
           this.turnTimer.unref();
         } catch { this.close(); }
@@ -186,12 +218,12 @@ export class VoiceSession {
     if (this.closed || !this.activeTurn) return;
     try {
       if (message.toolCall?.functionCalls?.length && this.live) {
-        const responses = message.toolCall.functionCalls.map((call) => ({
-          id: call.id, name: call.name,
-          response: this.activeTurn.cancelled || this.activeTurn.farewell
-            ? { error: 'Ferramenta indisponível neste turno.' } : runTool(call.name, call.args, this.context),
-        }));
-        this.live.sendToolResponse({ functionResponses: responses });
+        const turn = this.activeTurn;
+        const responses = awaitToolResponses(this, message.toolCall.functionCalls, turn);
+        void responses.then(functionResponses => {
+          if (!this.closed && this.live) this.live.sendToolResponse({ functionResponses });
+        }).catch(() => console.error('Falha ao responder ferramenta.'));
+
       }
       const content = message.serverContent;
       if (!content) return;
@@ -240,6 +272,7 @@ export class VoiceSession {
     this.inputs.clear();
     this.queue = [];
     this.history.clear();
+    this.clarifications.clear();
     this.stopOutput();
     try { this.live?.close(); } catch { /* already closed */ }
     try { this.connection?.destroy(); } catch { /* already destroyed */ }
@@ -247,3 +280,19 @@ export class VoiceSession {
   }
 }
 
+
+async function awaitToolResponses(session, calls, turn) {
+  return Promise.all(calls.map(async call => {
+    let response = { error: 'Ferramenta indisponível neste turno.' };
+    if (!turn.cancelled && !turn.farewell && !turn.clarification) {
+      response = runTool(call.name, call.args, session.context);
+      if (call.name === 'draft_panel' && !response.error) {
+        try {
+          const saved = await session.bridge('draft', { discordId: turn.userId, title: response.title, elements: response.elements });
+          response = { ...response, ...saved };
+        } catch { response = { error: 'Conecte sua conta em /perfil no Roforge e use /gui conectar para salvar o rascunho.' }; }
+      }
+    }
+    return { id: call.id, name: call.name, response };
+  }));
+}

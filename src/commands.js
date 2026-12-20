@@ -5,6 +5,12 @@ export const command = new SlashCommandBuilder()
   .setDescription('Controle a chamada de teste do Gui')
   .setContexts(InteractionContextType.Guild)
   .addSubcommand((sub) => sub.setName('entrar').setDescription('Inicia uma chamada e autoriza o envio da sua voz ao Gemini'))
+  .addSubcommand((sub) => sub.setName('conectar').setDescription('Vincula sua conta Roforge')
+    .addStringOption(o=>o.setName('codigo').setDescription('Código gerado no perfil Roforge').setRequired(true).setMinLength(32).setMaxLength(32)))
+  .addSubcommand((sub) => sub.setName('privacidade').setDescription('Configura ou revoga consentimento de voz')
+    .addStringOption(o=>o.setName('acao').setDescription('Ação').setRequired(true).addChoices(
+      {name:'Ativar no servidor',value:'ativar'},{name:'Desativar no servidor',value:'desativar'},
+      {name:'Revogar meu consentimento',value:'revogar'})))
   .addSubcommand((sub) => sub.setName('participar').setDescription('Autoriza o envio da sua voz ao Gemini na chamada atual'))
   .addSubcommand((sub) => sub.setName('sair').setDescription('Encerra sua participação na chamada'))
   .addSubcommand((sub) => sub.setName('status').setDescription('Consulta o estado da chamada'))

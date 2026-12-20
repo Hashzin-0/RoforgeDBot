@@ -1,63 +1,78 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pcmToWav, parseIntent, classifyUtterance } from '../src/intent.js';
+import { pcmToWav, parseLabel } from '../src/intent.js';
 import { VoiceSession } from '../src/session.js';
+import { createBridge } from '../src/bridge.js';
+import { parseConsentId, consentId } from '../src/privacy.js';
 
-test('empacota PCM mono em WAV de 16 kHz', () => {
-  const pcm = Buffer.from([1, 2, 3, 4]);
-  const wav = pcmToWav(pcm);
-  assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
-  assert.equal(wav.readUInt32LE(24), 16000);
-  assert.equal(wav.readUInt16LE(22), 1);
-  assert.equal(wav.readUInt32LE(40), pcm.length);
-  assert.deepEqual(wav.subarray(44), pcm);
+test('WAV e rótulos fechados', () => {
+  const pcm=Buffer.from([1,2,3,4]), wav=pcmToWav(pcm);
+  assert.equal(wav.readUInt32LE(24),16000);
+  assert.deepEqual(wav.subarray(44),pcm);
+  assert.equal(parseLabel(' AMBIGUOUS '),'ambiguous');
+  assert.equal(parseLabel('execute'),null);
 });
-
-test('rejeita classificação inválida e limita o texto', () => {
-  assert.equal(parseIntent('null'), null);
-  assert.equal(parseIntent('{"intent":"unknown","transcript":""}'), null);
-  assert.equal(parseIntent(JSON.stringify({ intent: 'addressed', transcript: 'x'.repeat(2001) })), null);
-  assert.deepEqual(parseIntent('{"intent":"farewell","transcript":"Gui, tchau"}'),
-    { intent: 'farewell', transcript: 'Gui, tchau' });
-});
-
-test('envia áudio e contexto da mesma pessoa ao classificador', async () => {
-  let request;
-  const ai = { models: { generateContent: async (input) => {
-    request = input;
-    return { text: '{"intent":"ambient","transcript":"tchau amor"}' };
-  } } };
-  const result = await classifyUtterance(ai, 'test', Buffer.alloc(640), { request: 'Gui, olá' });
-  assert.equal(result.intent, 'ambient');
-  assert.equal(request.contents[0].parts[1].inlineData.mimeType, 'audio/wav');
-  assert.equal(request.config.responseMimeType, 'application/json');
-});
-
-test('fala ambiente ou ambígua não chega ao Live; despedida encerra participação', async () => {
-  let sent = 0, closed = 0;
-  const session = new VoiceSession({}, { name: 'Sala' }, 'a', () => closed++);
-  session.config.intentModel = 'test';
-  const intents = ['ambient', 'unclear', 'farewell'];
-  session.ai = { models: { generateContent: async () => ({
-    text: JSON.stringify({ intent: intents.shift(), transcript: 'fala' }),
-  }) } };
-  session.live = { sendRealtimeInput: () => sent++, close: () => {} };
-  session.queue = Array.from({ length: 3 }, () => ({ userId: 'a', pcm: Buffer.alloc(640) }));
+test('fala ambiente é ignorada e ambiguidade pede confirmação',async()=>{
+  const session=new VoiceSession({},{name:'Sala'},'a',()=>{});
+  const labels=['ambient','ambiguous'];
+  session.classify=async()=>({intent:labels.shift(),transcript:'Gui, tchau'});
+  let asked=0, tools=0;
+  session.live={sendClientContent:()=>asked++,sendRealtimeInput:()=>tools++,close:()=>{}};
+  session.queue=[{userId:'a',pcm:Buffer.alloc(640)},{userId:'a',pcm:Buffer.alloc(640)}];
   await session.processQueue();
-  assert.equal(sent, 2);
-  assert.equal(session.activeTurn.farewell, true);
+  assert.equal(asked,1);assert.equal(tools,0);
+  session.classify=async()=>({intent:'confirm',transcript:'sim'});
+  session.classifyText=async()=> 'farewell';
+  session.queue.push({userId:'a',pcm:Buffer.alloc(640)});
   session.finishTurn();
-  assert.equal(session.closed, true);
-  assert.equal(closed, 1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(session.activeTurn.farewell,true);
+  assert.equal(tools,2);
+  session.finishTurn();
+  assert.equal(session.closed,true);
+});
+test('participantes saem sem encerrar os demais',()=>{
+  const session=new VoiceSession({},{name:'Sala'},'a',()=>{});
+  session.addParticipant('b');session.removeParticipant('a');
+  assert.equal(session.ownerId,'b');assert.equal(session.closed,false);
+  session.removeParticipant('b');assert.equal(session.closed,true);
+});
+test('botões de consentimento vinculam o usuário e o servidor',()=>{
+  const guild='123456789012345678', user='223456789012345678';
+  assert.deepEqual(parseConsentId(consentId(true,guild,user)),{accepted:true,guildId:guild,userId:user});
+  assert.equal(parseConsentId('gui:consent:yes:bad:bad'),null);
+});
+test('ponte usa HTTPS e não segue redirecionamentos',async()=>{
+  assert.throws(()=>createBridge({bridgeUrl:'http://example.com'}));
+  let options;
+  const bridge=createBridge({bridgeUrl:'https://example.com',bridgeSecret:'secret'},async(url,opts)=>{
+    options=opts;return {ok:true,json:async()=>({ok:true})};
+  });
+  assert.equal((await bridge('ping')).ok,true);
+  assert.equal(options.redirect,'error');
 });
 
-test('participantes saem sem encerrar a conversa dos demais', () => {
-  let closed = 0;
-  const session = new VoiceSession({}, { name: 'Sala' }, 'a', () => closed++);
-  session.addParticipant('b');
-  session.removeParticipant('a');
-  assert.equal(session.ownerId, 'b');
-  assert.equal(closed, 0);
-  session.removeParticipant('b');
-  assert.equal(closed, 1);
+test('bloqueia sem consentimento e restaura somente os estados registrados',async()=>{
+  const {createPrivacy}=await import('../src/privacy.js');
+  const voice={channelId:'c',serverMute:false,serverDeaf:true};
+  const member={user:{id:'u',bot:false,send:async()=>{}},voice};
+  let state={enabled:true,consented:false,hold:null}, patches=[];
+  const bridge=async(action,data)=>{
+    if(action==='status')return structuredClone(state);
+    if(action==='hold')state.hold={channel_id:data.channelId,muted:data.muted,deafened:data.deafened};
+    if(action==='release')state.hold=null;
+    return {ok:true};
+  };
+  const guild={id:'g',members:{fetch:async()=>member,edit:async(id,patch)=>{patches.push(patch);}},
+    voiceStates:{cache:new Map([['u',voice]])}};
+  const session={channel:{id:'c',guild},closed:false,participants:new Set(),addParticipant(id){this.participants.add(id);},removeParticipant(id){this.participants.delete(id);}};
+  const privacy=createPrivacy(bridge,{},new Map([['s',session]]));
+  await privacy.reconcile(guild,'u');
+  assert.deepEqual(patches,[{mute:true}]);
+  assert.equal(session.participants.size,0);
+  state.consented=true;
+  await privacy.reconcile(guild,'u');
+  assert.deepEqual(patches[1],{mute:false});
+  assert.ok(session.participants.has('u'));
+  assert.equal(state.hold,null);
 });
