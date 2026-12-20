@@ -28,3 +28,10 @@ test('anexos aceitam somente CDN Discord HTTPS', async () => {
   const data = await readArgumentsAttachment({url:'https://cdn.discordapp.com/x',size:2}, async () => new Response('{}'));
   assert.deepEqual(data, {});
 });
+
+test('somente contratos públicos e estrutura autorizada retornam ao modelo', async () => {
+  const { modelMayReadTool } = await import('../src/roforge.js');
+  assert.equal(modelMayReadTool('execute', {capability:'ui.schema.2d'}), true);
+  assert.equal(modelMayReadTool('execute', {capability:'asset.fetch'}), false);
+  assert.equal(modelMayReadTool('community_privacy_export'), false);
+});

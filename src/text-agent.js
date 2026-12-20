@@ -1,5 +1,5 @@
 import { OpenRouter } from '@openrouter/sdk';
-import { prepareTool, sendConfirmation, resultPayload } from './roforge.js';
+import { prepareTool, sendConfirmation, resultPayload, modelMayReadTool } from './roforge.js';
 
 // Bound each mention to a short interaction. All writes still require a Discord click.
 export async function answerMention(message, bridge, apiKey) {
@@ -30,7 +30,7 @@ export async function answerMention(message, bridge, apiKey) {
     }
     const result = await prepareTool(bridge, discordId, tool.name, decision.args);
     if (result.confirmationRequired) { await sendConfirmation(message.author, result); return; }
-    if (!['discover', 'describe', 'search', 'workspace_projects', 'workspace_project_inspect'].includes(tool.name)) {
+    if (!modelMayReadTool(tool.name, decision.args)) {
       await message.author.send(resultPayload(result.result));
       return;
     }

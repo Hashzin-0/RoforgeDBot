@@ -59,3 +59,9 @@ export async function readArgumentsAttachment(attachment, fetchImpl = fetch) {
   }
   return parseArguments(Buffer.concat(chunks).toString('utf8'));
 }
+
+// Only public engine contracts and catalog discovery may be sent to the model.
+export function modelMayReadTool(name, args = {}) {
+  if (['discover', 'describe', 'search', 'workspace_projects', 'workspace_project_inspect'].includes(name)) return true;
+  return name === 'execute' && /^ui\.(schema|motion)\.(2d|3d)$/.test(String(args.capability ?? ''));
+}

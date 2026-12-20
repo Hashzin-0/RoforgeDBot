@@ -30,7 +30,7 @@ export function runTool(name, args, context) {
 
 
 export async function runRoforgeVoiceTool(name, args, { bridge, userId, notify, notifyResult }) {
-  const { findTools, parseArguments, prepareTool } = await import('./roforge.js');
+  const { findTools, parseArguments, prepareTool, modelMayReadTool } = await import('./roforge.js');
   if (name === 'roforge_tools') {
     const { tools } = await bridge('tools', { discordId: userId });
     return { tools: findTools(tools, args?.query ?? '').slice(0, 12) };
@@ -42,7 +42,7 @@ export async function runRoforgeVoiceTool(name, args, { bridge, userId, notify, 
       await notify(result, input);
       return { status: 'aguardando_confirmacao_privada' };
     }
-    if (!['discover', 'describe', 'search', 'workspace_projects', 'workspace_project_inspect'].includes(args?.name)) {
+    if (!modelMayReadTool(args?.name, input)) {
       await notifyResult(result.result);
       return { status: 'resultado_enviado_em_mensagem_privada' };
     }
